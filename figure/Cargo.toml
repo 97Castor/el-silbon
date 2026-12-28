@@ -1,0 +1,34 @@
+[package]
+name = "elsilbon"
+version = "0.9.0"
+edition = "2021"
+description = "Puts El Silbon into the player's own copy of the game when it starts"
+license = "MIT"
+publish = false
+
+[lib]
+name = "ElSilbon"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow = "1"
+block_compression = { version = "0.11", default-features = false, features = ["bc15", "bc7"] }
+flate2 = "1"
+minhook = "0.9"
+png = "0.18"
+rayon = "1.12"
+roxmltree = "0.21.2"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader",
+    "Win32_System_Memory", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading",
+] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+# the pictures are packed by the crates: without this the tests take minutes
+[profile.dev.package."*"]
+opt-level = 3
