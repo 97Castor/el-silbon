@@ -8,6 +8,9 @@ hat and carries a sack of bones. You hear him long before you see him. A story m
 
 **The quieter he whistles, the closer he is.**
 
+> This is a trial version. It works in a small test world of its own, but it has not been proven in the game yet: save into a
+> separate slot first.
+
 ## How he hunts
 
 - He comes every night from 21:00 to 04:00, in the city and in the swamp, whether you are alone or not.
