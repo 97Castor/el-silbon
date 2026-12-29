@@ -8,7 +8,6 @@ enum { kUpKey = 1, kDownKey = 2, kLeftKey = 4, kRightKey = 8, kEnterKey = 16, kB
 constexpr struct { int vk, pad, bit; } kMenuKeys[] = {
     {VK_UP, 0xCB, kUpKey}, {VK_DOWN, 0xCC, kDownKey}, {VK_LEFT, 0xCD, kLeftKey}, {VK_RIGHT, 0xCE, kRightKey}, {VK_RETURN, 0xC3, kEnterKey}, {VK_BACK, 0xC4, kBackKey}};  // VK_GAMEPAD_DPAD_*, _A, _B
 std::atomic<int> g_menuKeys;
-std::atomic<bool> g_menuOpen;
 
 constexpr struct { Kind kind; const char *en, *hu; } kCalls[] = {
     {kUsual, "As always", "Ahogy szokott"},

@@ -9,9 +9,6 @@ constexpr uint64_t kTipTruck = 0x81641535832FBD74ull, kDustman = 0xAD4901E0E1AB2
 
 std::atomic<int> g_presses;  // of E or A, while they tear at the sack
 int g_cam = -1;              // the camera inside it
-bool g_soft;                 // they are high up without a way down: this once the fall does not hurt
-float g_softFrom;
-double g_softUntil;
 
 void camera(bool on) {
     if (on && g_cam < 0) {
@@ -78,20 +75,21 @@ void fallOut() {
         const float d = i < 12 ? 5.5f : 3.6f;
         stands = floorAt(me.at.x + way.x * d, me.at.y + way.y * d, me.at.z, &spot, 1, 4) && roomAt(spot) && clear(me.at, up(spot, 1.2f));
     }
+    stands = stands && there(him.ped);
     if (stands) put(spot);
     hold(false);
     const bool clip = clipReady(kUpDict);
     if (clip) playClip(me.ped, kUpDict, kUpClip, false, 1.6f);
     for (const double begun = g_now; g_now < begun + .9;) {
         g_black = std::max(0.f, 1 - static_cast<float>(g_now - begun) / .7f);
-        g_pose = &kHips;
+        g_pose = &pose::Scratch;
         if (!step()) break;
     }
     g_black = 0;
     if (clip) TASK::CLEAR_PED_TASKS(me.ped, TRUE, FALSE);
     tell(tr("The sack gave way! Run!", "Kiszakadt a zsák! Fuss!"));
     g_caught++, g_hurt = g_rage = g_burst = 0, g_puzzled = g_rest = g_now + 4.5, g_tired = g_rest + 4;
-    if (!stands) wait(8);
+    if (!stands) wait(3);
 }
 
 // What there is to see through the hole while he walks from AT along the heading YAW: the world, backwards
@@ -207,7 +205,7 @@ void sack(const char* how) {
     play(kSack, "sack", 1);
     if (me.car.valid()) TASK::CLEAR_PED_TASKS_IMMEDIATELY(me.ped, FALSE, FALSE);  // out of the car
     if (g_set.on[kHole]) camera(true);  // the first one of a session stays black for some seconds
-    if (g_set.on[kEscape] && tearOut()) return camera(false), grow(1), fallOut();
+    if (g_set.on[kEscape] && tearOut()) return camera(false), make(), fallOut();
     g_caught++;
     remove();
 

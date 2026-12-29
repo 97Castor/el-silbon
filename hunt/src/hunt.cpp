@@ -13,7 +13,7 @@
 namespace {
 
 // On the road ahead of a moving car: at its edge, the next time in the middle of it
-bool roadAhead(Vector3* spot) {
+bool roadAhead(Vector3* spot, bool patient) {
     const Vector3 way = vec(me.way.x / me.speed, me.way.y / me.speed, 0);
     const float d = std::clamp(me.speed * 5, 70.f, 160.f) * rnd(.7f, 1);
     Vector3 at = vec(me.at.x + way.x * d, me.at.y + way.y * d, me.at.z);
@@ -22,7 +22,7 @@ bool roadAhead(Vector3* spot) {
     if (PATHFIND::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(at, reinterpret_cast<Any>(&node), reinterpret_cast<Any>(nodeWay), 1, 3.f, FALSE) && flat(node, at) < 30) at = node;
     if (g_lost % 2 == 0) at.x -= way.y * 3.5f * him.side, at.y += way.x * 3.5f * him.side;
     if (!groundAt(at.x, at.y, d, spot) || flat(*spot, me.at) < 45) return false;
-    return flat(*spot, me.at) > 110 || !inView(*spot);  // a bend or a rise hides how he gets there, or the night does
+    return (!patient && flat(*spot, me.at) > 110) || !inView(*spot);  // a bend or a rise hides how he gets there, or else the night does
 }
 
 // How he comes this time
@@ -45,18 +45,21 @@ Kind choose() {
 
 // Somewhere behind them, for one who is higher than the houses
 bool tallSpot(Vector3* spot) {
-    const float d = rnd(75, 115);
+    const float d = rnd(90, 140);
     const Vector3 to = ahead(me.yaw + kPi + rnd(-1, 1) * (g_tries < 60 ? .9f : 2.4f));
     *spot = vec(me.at.x + to.x * d, me.at.y + to.y * d, me.at.z - 1);
     if ((!floorAt(spot->x, spot->y, spot->z, spot, 12, 20) || deep(*spot, 3)) && g_tries < 150) return g_tries++, false;
-    return g_tries >= 220 || !(onScreen(up(*spot, 1)) || onScreen(up(*spot, 6)) || onScreen(up(*spot, 13))) || (g_tries++, false);
+    return g_tries >= 220 || !(onScreen(up(*spot, 4)) || onScreen(up(*spot, 12)) || onScreen(up(*spot, 24))) || (g_tries++, false);
 }
 
 // He comes into the world, where they do not see it.
 void appear() {
-    if (!make()) return leave(), void(g_tonight = g_now + 60);
-    if (g_kind == kAnyone) {
-        const Kind k = g_kind = choose();
+    const bool first = g_kind == kAnyone;
+    if (first) g_kind = choose();
+    const bool tall = g_kind == kTall, tiny = g_kind == kSmall;
+    if (!make(tall ? 10.f : tiny ? .27f : 1.f)) return leave(), void(g_tonight = g_now + 60);
+    if (first) {
+        const Kind k = g_kind;
         if (k == kBather) return beach(true), wait(2), void(isNight() || g_five ? void() : leave());
         const bool own = k == kDriver || k == kCyclist || k == kGolfer || k == kRoofs || k == kPassenger;  // these need no place from here
         for (int i = 0; own && i < (g_summoned ? 25 : 3); i++) {
@@ -66,13 +69,17 @@ void appear() {
         }
         if (own) say("that cannot be done here"), g_kind = kUsual;
     }
-    const bool tall = g_kind == kTall, tiny = g_kind == kSmall;
+    if (him.away && g_kind == kUsual && flat(him.at, me.at) < 140) {  // he goes on from where he stood
+        if (inView(him.at)) return;
+        const Vector3 at = him.at;
+        return put(at), haunt(2), arrive(", as before");
+    }
     Vector3 spot;
     bool walls = false;
     if (tall) {
         if (!tallSpot(&spot)) return;
     } else if (me.car.valid() && me.speed > 6 && !tiny) {
-        if (!roadAhead(&spot)) {
+        if (!roadAhead(&spot, g_tries < 90)) {
             if (++g_tries > 200) g_tries = 0, g_next = g_now + 4;
             return;
         }
@@ -82,9 +89,9 @@ void appear() {
         spot = vec(me.at.x + back.x * 25, me.at.y + back.y * 25, me.at.z - 1), walls = true;
         if (onScreen(up(spot, .3f)) || onScreen(up(spot, 2.3f))) return;
     }
-    const auto come = [&] { grow(tall ? 5.5f : tiny ? .27f : 1.f), dress(), put(spot); };
-    if (tall && g_tries >= 220) blink(come);  // he is seen wherever he stands
-    else come();
+    const auto enter = [&] { dress(), put(spot); };
+    if (tall && g_tries >= 220) blink(enter);  // he is seen wherever he stands
+    else enter();
     if (walls) haunt(6);
     arrive(walls ? ", in the walls" : "");
     if (g_kind == kThrower) g_hurlAt = 0;
@@ -94,15 +101,43 @@ bool inSwamp() {
     return std::any_of(std::begin(kSwamp), std::end(kSwamp), [](const float* p) { return std::hypot(p[0] - me.at.x, p[1] - me.at.y) < 1200; });
 }
 
+// They drive, and he is far behind them, where nobody looks: he takes a car, or he runs as only the dead can, and is on the road
+// before them. The dot on the map goes with him.
+void overtake() {
+    g_lost++, g_tosses = 0, g_dice = rnd(0, 1);
+    const Vector3 from = him.at;
+    if (g_set.on[kThief] && rnd(0, 1) < .35f && ride(kDriver)) return;
+    hide(), him.away = true;
+    Vector3 spot{};
+    bool found = false;
+    for (const double begun = g_now; !found && g_now < begun + 4;) {
+        if (!step()) break;
+        const float t = static_cast<float>(g_now - begun), part = ease(t);
+        const Vector3 to = vec(me.at.x + me.way.x * 4, me.at.y + me.way.y * 4, me.at.z - 1);
+        him.at = vec(mix(from.x, to.x, part), mix(from.y, to.y, part), mix(from.z, to.z, part)), place(him.ped, up(him.at, him.root));
+        found = t > 1 && me.speed > 6 && roadAhead(&spot, t < 2.6f);
+    }
+    if (!there(him.ped)) return;
+    put(found ? spot : from), g_until = g_now + mix(90, 180, late());
+    say(found ? "he is before them on the road, %.0f m" : "no place before them: he stays %.0f m behind", him.dist);
+}
+
 void chase(bool barred) {
+    static float behind, patience = 20;
     if (!him.ghost) him.at = up(where(him.ped), -him.root);
     watch();
     if (stir()) return;
     const Vector3 to = ahead(heading(him.at, me.at));
     const float away = me.way.x * to.x + me.way.y * to.y;  // how fast they leave him behind, m/s
     const float over = me.at.z - 1 - him.at.z;             // and how much higher they are
-    const bool driving = me.car.valid() && me.speed > 6;
-    if (!him.seen && (him.dist > (away > 5 ? 130 : 200) || (g_now > g_until && him.dist > 25))) return lose();
+    const bool driving = me.car.valid() && me.speed > 6, idle = g_now < g_idle && him.dist > 22;
+    behind = driving && !him.seen && him.dist > 150 && !barred && !idle ? behind + g_dt : 0;
+    if (behind > patience) return behind = 0, patience = rnd(14, 28), overtake();
+    if (g_now > g_until && !him.seen && him.dist > 25 && !g_hurt && g_now > g_rage) {  // enough for now: he stands there for a while
+        g_idle = g_now + .4f * relief(), g_until = 1e9;
+        say("he has a rest of %.0f s, %.0f m away", g_idle - g_now, him.dist);
+    }
+    if (g_until == 1e9 && g_now > g_idle && !him.seen && him.dist > 25 && !barred) return wait(0), void(him.away = true);  // and then he comes another way
     if (g_set.on[kHeli] && me.heli && me.high > 1.2f && me.high < 14 && him.dist < 10 && g_now > g_rest) return pullDown();
 
     if (const Hit hit = struck(); hit != kMissed) {
@@ -141,7 +176,8 @@ void chase(bool barred) {
 
     float want = std::clamp(away + (him.seen ? mix(1.4f, 2.6f, late()) : mix(1.9f, 3.6f, late())), 1.9f, 6.f), least = .35f;
     bool low = false;
-    if (barred || g_now < g_rest || (driving && away < 0)) want = 0;  // a car that comes at him he waits for
+    const bool stays = g_menuOpen || (barred && him.dist < (me.adrift ? him.behind ? 115 : 170 : him.gait ? 45 : 60));
+    if (stays || idle || g_now < g_rest || (driving && away < 0)) want = 0;  // a car that comes at him he waits for
     else if (hurt) want = g_now < g_hurtFrom + .8 ? 0 : .9f;
     else if (rage) want = 10.5f, least = .7f, low = g_set.on[kCrawl];
     else if (g_hurry) want = 6.8f;
@@ -168,18 +204,31 @@ void chase(bool barred) {
         }
     }
     him.tilt = std::clamp(him.tilt + (him.faced && !hurt && !rage && !dry ? 8 : -60) * g_dt, 0.f, 30.f);
-    g_pose = hurt ? &kWounded : g_now < g_puzzled ? &kHips : dry ? &kHold : nullptr;
+    g_pose = hurt ? g_now < g_hurtFrom + .3 ? &pose::Stagger : &pose::Wounded : rage && g_now < g_rest ? &pose::Roar : g_now < g_puzzled ? g_now < g_puzzled - 2 ? &pose::Scratch : &pose::Shrug
+             : dry ? &pose::Hold : want > 6 && him.dist < 6 && !low ? &pose::Reach : nullptr;
+    him.lean = hurt && want > 0 ? 7 * std::sin(static_cast<float>(g_now) * 4.2f) : 0;  // he limps
     feel(std::clamp((him.faced ? .95f : him.seen ? .75f : .55f) * (1.1f - him.dist / 50), rage ? .4f : 0.f, 1.f));
-    stride(want, least, low);
+    come(want, least, low);
 }
 
 void hunt() {
     static double sat, seatAt;
-    if (him.ped.valid() && !there(him.ped)) say("the game took him away"), remove(), wait(30);
-    if (him.own && !him.told && g_now > him.made + 5) him.told = true, g_went(1);
+    if (him.ped.valid() && !there(him.ped)) {
+        const Vector3 at = him.at;
+        const float size = him.kind == 1 ? 10.f : him.kind == 2 ? .27f : 1.f;
+        const bool about = him.shown && !him.seat.valid();
+        say("the game took him away: he comes back");
+        remove();
+        if (about && g_mode == Mode::Hunt && make(size)) put(at), haunt(3);
+        else wait(5);
+    }
     const bool barred = dogNear() || me.adrift || g_menuOpen;  // a dog is with them, or they are in the air or on the water, or read the menu
     turn(kWhistleL, g_whistleFrom, g_whistleLoud, .2f);
     if (him.shown) turn(kBonesL, heading(me.at, him.at), g_bonesLoud, .05f);
+    if (me.car.valid() && me.entered != sat && (g_mode == Mode::Wait || (g_kind == kUsual && !him.seen && him.dist > 40))) {  // they have just got in
+        sat = me.entered;
+        if (g_set.on[kBack] && g_now > seatAt && g_want == kAnyone && rnd(0, 1) < .4f && backSeat()) return void(seatAt = g_now + 240);
+    }
     if (g_mode == Mode::Hunt) {
         if (g_kind == kSmall) return miniHunt();
         if (g_kind == kTall) return giantHunt();
@@ -188,10 +237,6 @@ void hunt() {
         return chase(barred);
     }
     feel(0);
-    if (me.car.valid() && me.entered != sat) {  // they have just got in
-        sat = me.entered;
-        if (g_set.on[kBack] && g_now > seatAt && g_want == kAnyone && rnd(0, 1) < .4f && backSeat()) return void(seatAt = g_now + 240);
-    }
     if (barred && g_next < g_now + 5 && g_want == kAnyone) whistle(100), g_next = g_now + rnd(40, 70);  // far off, now and then
     if ((!barred || g_want != kAnyone) && g_now > g_next) appear();
 }
@@ -336,7 +381,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
         g_home.erase(g_home.find_last_of(L'\\') + 1);
         g_home += L"ElSilbon\\";
         scriptRegister(module, script);
-        scriptRegisterAdditionalThread(module, keepDark);
+        scriptRegisterAdditionalThread(module, keepPainting);
         keyboardHandlerRegister(key);
         unloadHandlerRegister(module, unload);
     } else if (reason == DLL_PROCESS_DETACH) {

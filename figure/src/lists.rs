@@ -239,15 +239,12 @@ impl Rows {
     }
 }
 
-/// The list of assets `d` with one row, in the table `table`: the one of `old`, as `new`. `change` is given the row.
-/// The names in the row that are not its key are for `change`.
-pub fn one_asset(d: &[u8], table: usize, old: u64, new: u64, change: impl Fn(&mut [u8]) -> Result<()>) -> Result<Option<Vec<u8>>> {
+/// The list of assets `d` with nothing but the row of `old` in the table `table`, once for each of the names `new`.
+/// `change` is given the row and the number of its new name: every name in it is for `change`.
+pub fn own_assets(d: &[u8], table: usize, old: u64, new: &[u64], change: impl Fn(&mut [u8], usize) -> Result<()>) -> Result<Option<Vec<u8>>> {
     let tables = assets(d)?;
     let t = &tables[table];
     let Some(at) = t.find(d, old) else { return Ok(None) };
-    let mut row = d[at..at + t.size].to_vec();
-    change(&mut row)?;
-    ensure!(row[..8] == new.to_le_bytes(), "the row does not have its new name");
     let mut out = d.to_vec();
     for t in &tables {
         for (tag, r) in t.all() {
@@ -256,20 +253,28 @@ pub fn one_asset(d: &[u8], table: usize, old: u64, new: u64, change: impl Fn(&mu
         }
         put(&mut out, t.root + 4, &0u32.to_le_bytes());
     }
-    only_row(&mut out, t, new, &row);
+    for (i, &name) in new.iter().enumerate() {
+        let mut row = d[at..at + t.size].to_vec();
+        change(&mut row, i)?;
+        ensure!(row[..8] == name.to_le_bytes(), "the row does not have its new name");
+        add_row(&mut out, t, name, &row)?;
+    }
     pso::checksum(&mut out);
     Ok(Some(out))
 }
 
-/// Puts `row`, that of the key `new`, in the empty table `t` of `d`.
-fn only_row(d: &mut [u8], t: &Rows, new: u64, row: &[u8]) {
+/// Puts `row`, that of the key `new`, in the table `t` of `d`, in the first free place of its group.
+fn add_row(d: &mut [u8], t: &Rows, new: u64, row: &[u8]) -> Result<()> {
     let g = t.at + ((new >> 7) as usize & (t.groups - 1)) * (16 + 16 * t.size);
-    d[g] = (new & 0x7F) as u8;
-    put(d, g + 16, row);
-    put(d, t.root + 4, &1u32.to_le_bytes());
+    let i = (0..16).find(|&i| d[g + i] == 0x80).context("a group of the list of assets is full")?;
+    d[g + i] = (new & 0x7F) as u8;
+    put(d, g + 16 + i * t.size, row);
+    let rows = r32(d, t.root + 4)? + 1;
+    put(d, t.root + 4, &rows.to_le_bytes());
+    Ok(())
 }
 
-/// Gives `d`, which `one_asset` made of the list `stock`, a row for the bump picture `new` too. The game's rows of those
+/// Gives `d`, which `own_assets` made of the list `stock`, a row for the bump picture `new` too. The game's rows of those
 /// are all the same but for their key, so it is the first one of `stock` with its key changed.
 pub fn with_bumps(d: &mut [u8], stock: &[u8], new: u64) -> Result<()> {
     let t = &assets(stock)?[2];
@@ -277,7 +282,7 @@ pub fn with_bumps(d: &mut [u8], stock: &[u8], new: u64) -> Result<()> {
     let old = &stock[at..at + t.size];
     let (row, times) = swapped(old, &[(old[..8].to_vec(), new.to_le_bytes().to_vec())]);
     ensure!(times == [2], "the row of a picture of bumps is of another make");
-    only_row(d, t, new, &row);
+    add_row(d, t, new, &row)?;
     pso::checksum(d);
     Ok(())
 }
@@ -513,18 +518,21 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_list_of_assets_keeps_the_one_row() {
+    fn a_list_of_assets_keeps_the_new_rows() {
         for (table, size) in [(0, 0x40), (1, 0x60)] {
             let stock = asset_list(table, size, &[0x1001, 0x1002, 0x1081]);
-            let rename = |row: &mut [u8]| {
-                let (new, times) = swapped(row, &[(0x1002u64.to_le_bytes().to_vec(), 0x2093u64.to_le_bytes().to_vec())]);
+            // two of the three are in one group
+            let names = [0x2093u64, 0x2113, 0x21A4];
+            let rename = |row: &mut [u8], i: usize| {
+                let (new, times) = swapped(row, &[(0x1002u64.to_le_bytes().to_vec(), names[i].to_le_bytes().to_vec())]);
                 assert_eq!(times, [2]);
                 put(row, 0, &new);
                 Ok(())
             };
-            assert_eq!(one_asset(&stock, table, 0x1002, 0x2093, rename).unwrap().unwrap(), asset_list(table, size, &[0x2093]));
-            assert!(one_asset(&stock, table, 0x1003, 0x2093, rename).unwrap().is_none());
-            assert!(one_asset(&stock, table, 0x1002, 0x2094, rename).is_err());
+            assert_eq!(own_assets(&stock, table, 0x1002, &names[..1], rename).unwrap().unwrap(), asset_list(table, size, &names[..1]));
+            assert_eq!(own_assets(&stock, table, 0x1002, &names, rename).unwrap().unwrap(), asset_list(table, size, &names));
+            assert!(own_assets(&stock, table, 0x1003, &names, rename).unwrap().is_none());
+            assert!(own_assets(&stock, table, 0x1002, &[0x2094], rename).is_err());
         }
     }
 

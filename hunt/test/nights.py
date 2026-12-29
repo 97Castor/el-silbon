@@ -24,7 +24,7 @@ def tell():
 def night(job):
     scene, seed = job
     d = os.path.join(here, "nights", f"{scene}_{seed}")
-    os.makedirs(d + "/ElSilbon", exist_ok=True)
+    os.makedirs(d + "/ElSilbon/ready", exist_ok=True)
     for old in ("ElSilbon/log.txt", "ElSilbon/settings.ini", "now.txt"):
         if os.path.exists(f"{d}/{old}"): os.remove(f"{d}/{old}")
     if scene == "xmas": open(d + "/ElSilbon/settings.ini", "w").write("[ElSilbon]\ncostume=2\n")
@@ -35,6 +35,7 @@ def night(job):
     except subprocess.TimeoutExpired: return scene, seed, "  0 0  WRONG   it never ended\n", 1
     text = r.stdout.decode("utf-8", "replace")
     open(d + "/out.txt", "w", encoding="utf-8").write(text)
+    if left := os.listdir(d + "/ElSilbon/ready"): text += f"  0 0  WRONG   the marks {left} are left\n"
     if r.returncode > 1: text += f"  0 0  WRONG   it broke off with {r.returncode:#x}\n"
     return scene, seed, text, r.returncode
 

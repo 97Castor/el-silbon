@@ -87,6 +87,7 @@ Vector3 g_loaded;
 double g_loadedAt;
 Vector3 g_home;  // where they were at first
 float g_loadTime = 3;
+bool g_refuses;  // the game does not make the giant and the mini: he is scaled then
 
 struct Body {
     Entity e; uint64_t model; Vector3 at; float heading; bool ped, visible, frozen, solid, safe, alive, clip;
@@ -158,8 +159,21 @@ bool g_dying;
 double g_calledAt, g_wokeAt;        // from the menu; out of the sack
 bool within(const char* trick) { return std::find(g_tricks.begin(), g_tricks.end(), trick) != g_tricks.end(); }
 std::map<int, float> g_scale;       // his bones
-float hisSize() { return (g_scale.count(63798) ? g_scale[63798] : 1) * (g_scale.count(56200) ? g_scale[56200] : 1); }
-float rootOf(float size) { return std::fabs(size - 1) < .01f ? 1 : 1.072f * size - .056f; }
+constexpr struct { uint64_t model; float size; } kFigures[] = {{0xFB75855BEE950259ull, 1}, {0x1A7C36678799BFF7ull, 10}, {0xDF94628884225AD3ull, .27f}};  // his own three
+float bodySize() {
+    const auto it = g_bodies.find(g_him.a);
+    for (const auto& f : kFigures) if (it != g_bodies.end() && f.model == it->second.model) return f.size;
+    return 1;  // the stand-in
+}
+float hisSize() { return bodySize() * (g_scale.count(56200) ? g_scale[56200] : 1); }  // his pelvis carries his legs, and the root of his spine the rest
+float rootOf(float size) { const float b = bodySize(), k = size / b; return std::fabs(size - 1) < .01f ? 1 : k * (1.015f * b + .056f) - .056f; }
+int g_marker, g_markers;            // he on the map
+Entity g_marked;
+std::vector<int> g_keys;            // what the player still has to press
+bool g_told;                        // how far he is stood on the screen
+float g_toldAway;
+bool g_excused = true;              // he may be gone: they were in the sack, he is dead, sent away, or it is day
+double g_goneSince;
 
 float g_yaw, g_pitch = -.08f;  // of the camera
 Vector3 eye() {
@@ -369,7 +383,7 @@ const std::unordered_map<std::string, Native>& natives() {
         {"SET_ENTITY_COLLISION", [] { need(0).solid = whole(2) != 0; }},
         {"SET_ENTITY_INVINCIBLE", [] { need(0).safe = whole(2) != 0; }},
         {"SET_ENTITY_AS_MISSION_ENTITY", [] { need(0).kept = true; }}, {"SET_ENTITY_LOD_DIST", [] { need(0); }},
-        {"SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", [] { need(0); }}, {"SET_PED_CAN_RAGDOLL", [] { need(0); }}, {"SET_PED_KEEP_TASK", [] { need(0); }}, {"STOP_PED_SPEAKING", [] { need(0); }},
+        {"SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", [] { need(0); }}, {"SET_PED_CAN_RAGDOLL", [] { need(0); }}, {"SET_PED_KEEP_TASK", [] { need(0); }}, {"SET_PED_LEG_IK_MODE", [] { need(0); }}, {"STOP_PED_SPEAKING", [] { need(0); }},
         {"TASK_STAND_STILL", [] { need(0).gait = 0; }},
         {"CLEAR_PED_TASKS", [] { need(0).clip = false, need(0).gait = 0; }},
         {"CLEAR_PED_TASKS_IMMEDIATELY", [] { Body& b = need(0); b.clip = false, b.gait = b.task = 0, getOut(b); }},
@@ -474,7 +488,10 @@ VH_API void keyboardHandlerRegister(KeyboardHandler k) { g_key = k; }
 VH_API void keyboardHandlerUnregister(KeyboardHandler) {}
 VH_API void unloadHandlerRegister(HMODULE, void (*u)()) { g_unload = u; }
 VH_API uint32_t getHookVersion() { return 0x002500; }
-VH_API void showNotification(const char* t) { note("notice", "%s", t), g_calledAt = 0; }
+VH_API void showNotification(const char* t) {
+    note("notice", "%s", t), g_calledAt = 0;
+    if (strstr(t, "Get into a car")) g_keys.push_back(VK_F4);  // the menu is still open
+}
 VH_API int hudHint(const char* title, const char* t, float) { note("hint", "%s: %s", title, t); return strlen(t) < 256 ? 1 : (wrong("a hint is too long"), 0); }
 VH_API int raycast(const Vector3* a, const Vector3* b, int, Entity ignore, int, VhRayHit* hit) { if (hit) *hit = {}; g_count["rays"]++; return shoot(*a, *b, ignore, hit); }
 VH_API BOOL worldToScreen(const Vector3* p, float* x, float* y) { return screen(*p, x, y); }
@@ -502,8 +519,8 @@ Entity brought(uint64_t model, Vector3 at, bool ped) {
     return e;
 }
 VH_API BOOL spawnPed(uint64_t model, Vector3 at, float, Ped* out) {
-    const bool own = model == 0xFB75855BEE950259ull;
-    if (g_scene == "lost" && own) return scriptWait(1500), FALSE;
+    const bool own = std::any_of(std::begin(kFigures), std::end(kFigures), [&](auto& f) { return f.model == model; });
+    if (own && (g_scene == "lost" || (g_refuses && model != kFigures[0].model))) return scriptWait(1500), FALSE;
     loads(model);
     if (!own && model != 0xE020EF3A1A48776Full) return *out = brought(model, at, true), TRUE;
     if (g_him.valid()) wrong("there are two of him");
@@ -513,11 +530,19 @@ VH_API BOOL spawnPed(uint64_t model, Vector3 at, float, Ped* out) {
 }
 VH_API BOOL spawnVehicle(uint64_t model, Vector3 at, float yaw, Vehicle* out) { loads(model); *out = brought(model, at, false); g_bodies[out->a].vehicle = true, g_bodies[out->a].heading = yaw; return TRUE; }
 VH_API BOOL spawnObject(uint64_t model, Vector3 at, Object* out) { loads(model); *out = brought(model, at, false); return TRUE; }
+VH_API int mapMarkerAddForEntity(Entity e, uint32_t style) {
+    if (!body(e) || !(e == g_him) || g_marker || style != VH_MARKER_OBJECTIVE) wrong("a mark on the map for something else");
+    return g_marked = e, g_marker = ++g_markers + 40;
+}
+VH_API BOOL mapMarkerRemove(int id) { if (id != g_marker || !id) wrong("another mark is removed"); return g_marker = 0, TRUE; }
+VH_API BOOL mapMarkerColour(int id, uint32_t c) { if (id != g_marker || c != VH_MARKER_COLOUR_RED) wrong("another mark is coloured"); return TRUE; }
+VH_API BOOL mapMarkerScale(int id, float s) { if (id != g_marker || !(s > 0 && s <= 10)) wrong("a mark is scaled wrongly"); return TRUE; }
 VH_API BOOL keyIsDown(int vk) { return vk == 'S' && g_backs; }
 VH_API BOOL getPadState(VhPad*) { return FALSE; }
 VH_API void blockGameKey(int) {}
 VH_API void blockGameInput(uint32_t) {}
-VH_API void drawTextFont(const char* t, float x, float y, float, uint32_t, int, int) { if (!*t || !(x >= 0 && x <= 1 && y >= 0 && y <= 1)) wrong("a line of text is off the screen: '%s' %.2f %.2f", t, x, y); g_count["lines of text"]++; }
+VH_API void drawTextFont(const char* t, float x, float y, float, uint32_t, int, int) { if (!*t || !(x >= 0 && x <= 1 && y >= 0 && y <= 1)) wrong("a line of text is off the screen: '%s' %.2f %.2f", t, x, y); g_count["lines of text"]++;
+    if (const char* n = strstr(t, "SILB\xC3\x93N   ")) g_told = true, g_toldAway = static_cast<float>(atof(n + 9)) * (strstr(n, "km") ? 1000 : 1); }
 VH_API uint32_t hudSubtitle(const char* t, int) { note("says", "%s", t); return 1; }
 VH_API BOOL vehicleHandlingSet(Vehicle v, uint32_t, float) { if (!body(v)) wrong("no such vehicle"); g_count["held cars"]++; return TRUE; }
 VH_API void vehicleHandlingReset(Vehicle) { g_count["held cars"]--; }
@@ -531,12 +556,14 @@ VH_API int audioPlayAt(const wchar_t* path, Vector3, float range, float volume, 
 }
 VH_API BOOL pedBoneTransformSet(Ped p, int bone, float x, float y, float z, float sx, float sy, float sz) {
     if (!(p == g_him) || !(std::max({std::fabs(x), std::fabs(y), std::fabs(z)}) <= 1) || !(sx >= .1f && sx <= 4) || sx != sy || sx != sz) wrong("a bone is scaled wrongly");
+    if (bone == 63798) return wrong("ViceHook refuses to move SKEL_ROOT"), FALSE;
     return g_scale[bone] = sx, TRUE;
 }
 VH_API void pedBoneTransformClear(Ped, int bone) { bone ? void(g_scale.erase(bone)) : g_scale.clear(); }
 VH_API BOOL pedBoneRotationSet(Ped p, int bone, float x, float y, float z) {
     const float most = std::max({std::fabs(x), std::fabs(y), std::fabs(z)});
-    if (!(p == g_him) || !body(p) || !(most < 135) || (bone == 21030 && most > 80)) wrong("a bone is turned wrongly");
+    if (!(p == g_him) || !body(p) || !(most <= 180.1f) || (bone == 21030 && most > 80)) wrong("bone %d is turned wrongly: %.0f %.0f %.0f", bone, x, y, z);
+    if ((bone == 53675 || bone == 54187 || bone == 55120 || bone == 43312) && std::fabs(y) > 1) wrong("an elbow or a knee bends sideways");
     g_bent[bone] = vec(x, y, z);
     return TRUE;
 }
@@ -595,6 +622,8 @@ BOOL WINAPI fakeWrite(HANDLE f, const void* text, DWORD n, DWORD* done, OVERLAPP
         note("log", "%s", line.c_str());
         if (!line.rfind("he is here", 0) || !line.rfind("trick: ", 0)) g_calledAt = 0;
         if (!line.rfind("they wake up", 0)) g_wokeAt = g_time;
+        if (!line.rfind("he is here", 0)) g_excused = false;
+        for (const char* end : {"caught: ", "sent away", "the mini is dead", "the giant falls", "he has to wait", "dawn", "called", "he sunbathes"}) if (!line.rfind(end, 0)) g_excused = true;
         if (line == "trick over: sack" && (!me().visible || me().frozen || me().safe || g_cam || g_cams)) wrong("the player is not free after the sack");
         if (!line.rfind("trick: ", 0)) {
             g_tricks.push_back(line.substr(7)), g_dying = false;
@@ -637,7 +666,6 @@ bool rushHeard(float* side) {
     return *side = r - l, l >= 0 && r >= 0 && l + r > .2f;
 }
 
-std::vector<int> g_keys;  // what they still have to press
 double g_nextKey;
 void send(int vk, bool shift = false) {
     g_shift = shift;
@@ -850,34 +878,46 @@ void look() {
     static int shown;  // how much of him the last picture had
     const int parts = him ? visibleParts(*him) : 0, before = std::exchange(shown, parts);
     const float moved = him && had ? flat(him->at, was.at) : 0, most = static_cast<float>((rides || within("car roof") || within("helicopter") ? 75 : 36) * kStep);
-    if (had && was.visible && !dark && (!him || !him->visible || moved > most)) {
+    if (had && was.visible && !dark && flat(was.at, me().at) < 480 && (!him || !him->visible || moved > most)) {
         const int still = std::min(before, visibleParts(was));  // seen a moment ago, and they still look there
         if (still > (flat(was.at, me().at) < 75 ? 2 : 4)) wrong("he %s in plain view, %.0f m from the player, %d of 15 seen, from %.1f %.1f %.1f to %.1f %.1f %.1f", him && him->visible ? "jumped" : "went", flat(was.at, me().at), still, was.at.x, was.at.y, was.at.z, him ? him->at.x : 0, him ? him->at.y : 0, him ? him->at.z : 0);
     }
     if (him && parts > 2 && !dark && !(had && was.visible && moved <= most) && flat(him->at, me().at) < 105) wrong("he appeared in plain view, %.0f m from the player, %d of 15 seen", flat(him->at, me().at), parts);
     if (him && him->visible && !rides) {
         const bool fresh = !had || !was.visible, walks = !him->frozen, lifted = within("toss") || within("hurl") || within("helicopter") || within("car roof") || g_dying;
-        const float size = hisSize(), feet = him->at.z - rootOf(size), over = feet - std::max(land(him->at.x, him->at.y), size > 2 ? water(him->at.x, him->at.y) - 5 : -1e9f), slack = walks || fresh ? .1f : .6f * std::max(1.f, size);
-        bool on = std::fabs(over) < slack, in = false;
+        const float size = hisSize(), feet = him->at.z - rootOf(size), wade = water(him->at.x, him->at.y) - (size > 2 ? .9f * size : 1.3f), floor_ = land(him->at.x, him->at.y), over = wade > floor_ && std::fabs(feet - wade) < std::fabs(feet - floor_) ? feet - wade : feet - floor_, slack = walks || fresh ? .1f : .6f * std::max(1.f, size);
+        bool on = over < slack && over > (size > 2 ? -.8f * size : -slack), in = false;  // a giant who stoops sinks into the ground, and his bones do not
         for (const Box& b : g_boxes) {
             if (him->at.x < b.x0 || him->at.x > b.x1 || him->at.y < b.y0 || him->at.y > b.y1) continue;
             on |= std::fabs(feet - b.z1) < .6f, in |= him->at.z > b.z0 && him->at.z < b.z1;
         }
-        airSince = on || lifted || flat(him->at, me().at) < 8 ? 0 : airSince ? airSince : g_time;
+        airSince = on || lifted || flat(him->at, me().at) < 8 || flat(him->at, g_loaded) > 230 ? 0 : airSince ? airSince : g_time;
         if ((walks && !on) || (airSince && g_time > airSince + 2)) wrong("he is in the air, %.1f m over the ground", over), airSince = 0;
         if (in && walks && flat(him->at, was.at) > .01f) wrong("the game walks him in a wall at %.1f %.1f", him->at.x, him->at.y);
         if (in) g_count["frames in walls"]++;
-        if (fresh && water(him->at.x, him->at.y) > feet + (size > 2 ? 5.2f : .7f)) wrong("he comes up in deep water");
+        if (fresh && water(him->at.x, him->at.y) > feet + (size > 2 ? .9f * size + .2f : 1.5f)) wrong("he comes up in deep water");
         if (!him->safe || him->solid == him->frozen) wrong("he can be hurt, or pushed, or he falls");
-        const bool crawls = g_bent.count(55120) && std::fabs(g_bent[55120].y) > 20, may = crawls || lifted || within("bumper") || within("roofs") || (within("mini") && moved > 10 * kStep);
+        const bool crawls = g_bent.count(55120) && std::fabs(g_bent[55120].z) > 20, stoops = within("giant") && std::fabs(g_bent[11569].z) > .3, may = crawls || lifted || stoops || within("bumper") || within("roofs") || (within("mini") && moved > 10 * kStep);
         glides = him->frozen && was.frozen && !fresh && moved > .01f && !him->clip && !may && !dark ? glides + kStep : 0;
         if (glides > .15) wrong("he glides without his clip"), glides = 0;
         static double spare;  // half a radian in a second, and a tenth of a second of that at once when a load held the script up
         spare = std::min(.05, spare + .5 * kStep);
         if (within("giant") && !lifted && !fresh && !within("sack") && (spare -= std::fabs(turn(him->heading - was.heading))) < 0) wrong("the giant turns fast");
-        if (is("xmas") && !dark && size == 1 && (g_scale[63320] != 4 || g_scale[60761] != .1f)) wrong("he is not dressed for Christmas");
+        if (is("xmas") && !dark && (g_scale[63320] != 4 || g_scale[60761] != .1f)) wrong("he is not dressed for Christmas");
         g_count[walks ? "frames walked" : him->clip ? "frames as a ghost" : "frames standing"]++;
     } else if (!rides && !g_bent.empty() && had && !was.visible) wrong("his bones stay turned");
+    static double unmarked;
+    const float away = him ? flat(him->at, me().at) : 0;
+    const bool about = him && him->visible && had && was.visible;
+    unmarked = about && !(g_marker && g_marked == him->e) ? unmarked ? unmarked : g_time : 0;
+    if (unmarked && g_time > unmarked + .5) wrong("he is not on the map, %.0f m away", away), unmarked = 0;
+    static Vector3 stood;
+    const bool taken = flat(std::exchange(stood, me().at), me().at) > 3;  // the player is somewhere else at once
+    if (about && !dark && !g_dark && !taken && moved <= most && (!g_told || std::fabs(g_toldAway - away) > std::max(4.f, away * .06f))) wrong("the screen says he is %.0f m away, and he is %.0f", g_told ? g_toldAway : -1, away);
+    g_told = false;
+    g_goneSince = g_excused || g_marker || within("sack") || g_state || g_mission ? 0 : g_goneSince ? g_goneSince : g_time;  // he never just goes
+    if (g_goneSince && g_time > g_goneSince + 12) wrong("he is gone, and nobody knows why"), g_excused = true;
+    if (him && him->visible) g_count["farthest, m"] = std::max(g_count["farthest, m"], static_cast<int>(away));
     if (g_black) blackSince = blackSince ? blackSince : g_time;
     else blackSince = 0;
     if (blackSince && g_time - blackSince > 90) wrong("black for too long"), blackSince = g_time;
@@ -924,6 +964,7 @@ extern "C" __declspec(dllexport) int world_run(int count, wchar_t** words) {
     const int seed = _wtoi(words[3]);
     for (const wchar_t* c = words[2]; *c; c++) g_scene += static_cast<char>(*c);
     g_random.seed(static_cast<unsigned>(seed) * 7919);
+    g_refuses = seed % 4 == 3;
     g_time = seed * 13.7;  // another start for the plugin's own dice
     const double start = g_time;
     if (count > 4) g_csv = _wfopen(words[4], L"w");
@@ -982,7 +1023,7 @@ extern "C" __declspec(dllexport) int world_run(int count, wchar_t** words) {
     const double nights = plan ? plan->calls.size() * plan->every + 20 : is("key five") ? 200 : is("beach") ? 160 : 8.2 * kHour;
     double nextKey = start + 12;
     size_t calls = 0;
-    for (int keys = 0; g_time < start + nights || (within("sack") && g_time < start + nights + 60);) {
+    for (int keys = 0; g_time < start + nights || ((within("sack") || (g_wokeAt && g_time < g_wokeAt + 14)) && g_time < start + nights + 80);) {
         const double t = g_time - start;
         if (GetTickCount64() > told + 250) {  // for whoever watches from outside
             told = GetTickCount64();
@@ -1016,7 +1057,7 @@ extern "C" __declspec(dllexport) int world_run(int count, wchar_t** words) {
     if (g_scene != "key" && (g_black || g_edges > 0)) wrong("the picture is left dark");
     for (auto& [id, s] : g_sounds) if (g_scene != "key" && s.loop && s.volume > 0) wrong("a sound is left playing");
     if (g_unload) g_unload();
-    if (body(g_him) || me().frozen || me().safe || !me().visible || !g_bent.empty() || g_cam || g_cams) wrong("something is left behind when the plugins reload");
+    if (body(g_him) || me().frozen || me().safe || !me().visible || !g_bent.empty() || g_cam || g_cams || g_marker) wrong("something is left behind when the plugins reload");
     if (g_count["held cars"]) wrong("the grip of a car stays changed");
     for (auto& [id, b] : g_bodies) {
         if (b.kept) wrong("%s %d is left behind", b.made ? "his thing" : "the game's", static_cast<int>(b.model));

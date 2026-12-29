@@ -237,6 +237,7 @@ inline float g_inside, g_sway;         // how much of the sack's inside is seen,
 inline float g_tear = -1, g_tearLeft;  // how far the sack is torn, -1 when nobody tears at it, and how much of the time is left
 inline double g_painted;                // when runPicture last ran
 inline float g_life = -1;              // what is left of the giant, -1 when he is not here
+inline float g_away = -1;              // metres to him, -1 when he is not about
 inline int g_edges = -1, g_grain[4], g_faceId = -1, g_cloth = -1;
 
 inline void makePictures() {
@@ -277,12 +278,6 @@ inline void makePictures() {
     g_faceId = createTexture(face.c_str());
 }
 
-// A model that loads holds the script up, and then nobody paints: this second one keeps the dark up meanwhile.
-inline void keepDark() {
-    for (;; WAIT(0))
-        if (g_black > 0 && seconds() > g_painted + .004) drawRect(0, 0, 1, 1, static_cast<uint32_t>(std::min(g_black, 1.f) * 255));
-}
-
 inline void runPicture() {
     g_painted = seconds();
     if (g_fear > .01f && g_edges >= 0) drawImage(g_edges, 0, 0, 1, 1, g_fear * .95f);
@@ -292,6 +287,13 @@ inline void runPicture() {
     if (g_life >= 0) {
         drawRect(.3f, .045f, .4f, .012f, 0x00000090), drawRect(.302f, .048f, .396f * std::min(1.f, g_life), .006f, 0xB43020E0);
         drawTextFont(tr("GIANT SILBÓN", "ÓRIÁS SILBÓN"), .5f, .012f, .026f, 0xE8DCC0E8, 1, 2);
+    }
+    if (g_away >= 0) {  // the nearer the redder
+        char text[60];
+        g_away < 1000 ? snprintf(text, sizeof(text), "EL SILBÓN   %.0f m", g_away) : snprintf(text, sizeof(text), "EL SILBÓN   %.1f km", g_away / 1000);
+        const float close = std::clamp((70 - g_away) / 60, 0.f, 1.f);
+        const auto part = [&](float cold, float hot) { return static_cast<uint32_t>(mix(cold, hot, close)); };
+        drawTextFont(text, .5f, g_life >= 0 ? .066f : .014f, .026f, part(232, 235) << 24 | part(224, 60) << 16 | part(206, 40) << 8 | 235, 1, 2);
     }
     if (g_black > 0) drawRect(0, 0, 1, 1, static_cast<uint32_t>(std::min(g_black, 1.f) * 255));
     if (g_face > 0 && g_faceId >= 0) drawImage(g_faceId, -.5f * g_face, -.5f * g_face, 1 + g_face, 1 + g_face, 1);  // it comes at them

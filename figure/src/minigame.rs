@@ -110,6 +110,7 @@ fn piece() -> Vec<u8> {
     lists::put(&mut d, 0x1910, format!("{PIECE}.#dr").as_bytes());
     // the drawable's shaders, the one shader, its picture and what it uses it for
     lists::put(&mut d, 0x320 + 0x10, &v(0x1A00));
+    lists::put(&mut d, 0x320 + 0x70, &[15f32, 1000.0, 9998.0, 9998.0].map(f32::to_le_bytes).concat());
     lists::put(&mut d, 0x1A10, &v(0x1A40));
     d[0x1A18] = 1;
     lists::put(&mut d, 0x1A40, &v(0x1A50));

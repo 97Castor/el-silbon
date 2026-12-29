@@ -12,6 +12,8 @@ constexpr uint64_t kBicycles[] = {0x70D54E4D43616BCBull, 0xC90B5928E300DA7Full, 
 constexpr uint64_t kBin = 0xBEED577281BB1788ull;      // prop_am_bin_01a
 constexpr uint64_t kTowel = 0x9DFFE2932AA0F21Dull, kCoolbox = 0x9CF160FC793C0153ull, kBall = 0xE5F2391D468C4722ull;
 constexpr uint32_t kSunDict = joaat("ambient@scenarios@lying@ground@sunbathe@facedown@male_a@average@base"), kBaseClip = joaat("base");
+constexpr uint32_t kDances[] = {joaat("ambient@scenarios@stand@dance@techno@cringe@max@male_a@average@base"), joaat("ambient@scenarios@stand@dance@hiphop@cringe@med@male_a@average@base"),
+                                joaat("ambient@scenarios@stand@dance@hiphop@high@male_a@average@base"), joaat("ambient@scenarios@stand@cheer@male_a@average@base")};  // each has the clip kBaseClip
 constexpr float kBeaches[][2] = {{2144.9f, 799.5f}, {2116.6f, 594.9f}, {2069.6f, 328.7f}, {2112.5f, -332.f}, {2116.1f, -786.4f}, {2126.1f, 1761.7f}, {2144.2f, 1311.4f}};
 
 // ---- Shots ----
@@ -49,7 +51,7 @@ void umbrella(bool open) {
     if (!open) return erase(g_umbrella), void(g_umbrella = {});
     if (!spawnObject(kParasol, up(him.at, .1f), &g_umbrella)) return failed = true, say("the game would not make an umbrella");
     ENTITY::SET_ENTITY_COLLISION(g_umbrella, FALSE, FALSE, FALSE);
-    ENTITY::ATTACH_ENTITY_TO_ENTITY(g_umbrella, him.ped, 0, vec(.35f, .15f, .45f - him.root), vec(0, 0, 0), FALSE, FALSE, FALSE, FALSE, 2);
+    ENTITY::ATTACH_ENTITY_TO_ENTITY(g_umbrella, him.ped, 0, vec(pose::Hold.hand[1][0], pose::Hold.hand[1][1], .45f - him.root), vec(0, 0, 0), FALSE, FALSE, FALSE, FALSE, 2);
     playAt("umbrella", him.at, 50);
     say("it rains: he opens his umbrella");
 }
@@ -88,17 +90,26 @@ bool photo() {
 void poses() {
     Act act("photo");
     umbrella(false), halt(), quiet(.6f, false);
-    constexpr const Pose* kPoses[] = {&kFlex, &kHips, &kWave, &kKick};
-    int i = static_cast<int>(rnd(0, 2.99f));
-    double next = g_now + 4;
-    for (const double end = g_now + 28; g_now < end && photo() && step();) {
+    for (const uint32_t d : kDances) clipReady(d);
+    int i = static_cast<int>(rnd(0, 6.99f));
+    double from = g_now, next = g_now + 3.5;
+    for (const double end = g_now + 34; g_now < end && photo() && step();) {
         watch();
         turnTo(heading(him.at, me.at), 5);
-        if (g_now > next) next = g_now + rnd(3, 4.5f), i = (i + 1) % 4, playAt("laugh", him.at, 50, .8f);
-        g_pose = kPoses[i];
+        if (g_now > next) {
+            if (him.clip) halt();
+            next = g_now + rnd(3, 4.5f), from = g_now, i = (i + 1) % 7, playAt("laugh", him.at, 50, .8f);
+            if (i % 2 && dance(kDances[static_cast<int>(rnd(0, 3.99f))], kBaseClip)) next += 2.5;
+        }
+        const float t = static_cast<float>(g_now - from);
         him.tilt = 0;
+        if (him.clip) g_pose = nullptr;
+        else if (i == 0) between(pose::Flex, pose::FlexLow, ease(std::fabs(std::fmod(t, 2.8f) - 1.4f) * 2 - .9f));
+        else if (i == 2) between(pose::WaveA, pose::WaveB, .5f + .5f * std::sin(t * 9));
+        else g_pose = i == 4 ? &pose::Hips : i == 6 ? &pose::Roar : i % 4 == 1 ? &pose::FlexLow : &pose::Flex;
         if (struck()) break;
     }
+    if (him.clip) halt();
     g_photoAt = g_now + 20, him.was = him.at, g_rest = std::max(g_rest, g_now + .6);
     say("enough of photos");
 }
@@ -152,7 +163,6 @@ bool ride(Kind kind) {
     float still = 0;
     int hits = 0;
     const char* why = "it ends here";
-    bool lost = false;
     for (const double end = g_now + 80; step() && there(v);) {
         him.at = up(where(him.ped), cycle ? -.95f : -.6f), him.yaw = ENTITY::GET_ENTITY_HEADING(v);
         watch();
@@ -171,16 +181,16 @@ bool ride(Kind kind) {
         feel(std::clamp(.7f - him.dist / 80, 0.f, .6f));
         if (struck() && ++hits >= (cycle ? 1 : 4)) { why = "they shot him off it"; break; }
         if (still > 5 || g_now > end) { why = "it goes no further"; break; }
-        if (!him.seen && him.dist > 190) { lost = true; break; }
+        if (!him.seen && him.dist > 190) { why = "they are too fast for it"; break; }
         if (him.dist < (cycle ? 3.6f : 5.5f) && me.speed < 6) { why = "he is there"; break; }
     }
     if (!there(him.ped)) return true;
     const bool free = !busy() && g_press != 2;
-    if (lost || !free) return dismount(), grow(1), free ? lose() : hide(), true;
+    if (!free) return dismount(), grow(him.body), hide(), true;
     const Vector3 c = there(v) ? where(v) : him.at, left = ahead(him.yaw + kPi / 2);
     Vector3 ground = vec(c.x + left.x * 1.7f, c.y + left.y * 1.7f, c.z - .7f);
     floorAt(ground.x, ground.y, c.z, &ground, 1.2f, 3) || floorAt(c.x, c.y, c.z + 1, &ground, 2, 5);
-    const auto off = [&] { dismount(), grow(1), put(ground); };
+    const auto off = [&] { dismount(), grow(him.body), put(ground); };
     if (him.dist < 12 || glimpsed()) blink(off);
     else off();
     say("%s, %.0f m from them", why, him.dist);
@@ -192,14 +202,14 @@ bool ride(Kind kind) {
 // They drive, and somebody sits behind them. They see him when they look back.
 bool backSeat() {
     const Vehicle car = me.car;
-    if (!car.valid() || me.bike || me.heli || me.big || !make()) return false;
+    if (!car.valid() || me.bike || me.heli || me.big || !make() || !(me.car == car)) return false;
     const int seat = VEHICLE::IS_VEHICLE_SEAT_FREE(car, 1) ? 1 : VEHICLE::IS_VEHICLE_SEAT_FREE(car, 2) ? 2 : 0;
     if (!seat || _UNNAMED::VI_GET_VEHICLE_SEAT_COUNT(car, FALSE) < 4) return false;
     Act act("back seat");
     hide(), grow(.74f);
     ENTITY::FREEZE_ENTITY_POSITION(him.ped, FALSE);
     PED::SET_PED_INTO_VEHICLE(him.ped, car, seat);
-    him.seat = car, him.dist = 1, him.root = 1;
+    him.seat = car, him.dist = 1, him.root = 1, him.away = true;
     const double begun = g_now;
     double shown = 0;
     bool whispered = false, turned = false;
@@ -207,7 +217,7 @@ bool backSeat() {
         const float yaw = ENTITY::GET_ENTITY_HEADING(car), back = std::fabs(std::remainder(me.yaw - yaw, 2 * kPi));
         him.at = up(where(him.ped), -.6f), him.yaw = yaw;
         if (!shown && back > 1.9f && g_now > begun + 2) {
-            blink([] { ENTITY::SET_ENTITY_VISIBLE(him.ped, TRUE), him.shown = true; });
+            blink([] { ENTITY::SET_ENTITY_VISIBLE(him.ped, TRUE), him.shown = true, him.away = false; });
             play(kVoice, "sting", 1), shown = g_now, g_fear = .9f;
             say("they look back, and there he sits");
         }
@@ -216,7 +226,7 @@ bool backSeat() {
         if (!whispered && !shown && g_now > begun + 22) whispered = true, whisper(5);
     }
     if (!there(him.ped)) return true;
-    const auto off = [] { hide(), grow(1); };
+    const auto off = [] { hide(), grow(him.body); };
     if (him.shown) blink(off);
     else off();
     const bool out = me.car != car;
@@ -258,7 +268,7 @@ void juggle() {
             const float side = -2.9f * std::sin(a) * w;
             push(cars[i], vec(left.x * side + pull(to.x - is.x), left.y * side + pull(to.y - is.y), 2.9f * std::cos(a) * w + pull(to.z - is.z)));
         }
-        between(kJuggleA, kJuggleB, .5f + .5f * std::sin(t * w * n / 2)), g_quick = 16;
+        between(pose::JuggleA, pose::JuggleB, .5f + .5f * std::sin(t * w * n / 2)), g_quick = 22;
         if (t > swish) swish = t + round / n, playAt("swish", him.at, 75, .5f);
         looked = him.faced ? looked + g_dt : std::max(0.f, looked - .4f * g_dt);
         if (looked > 2.8f) { why = "he saw that they look"; break; }
@@ -269,9 +279,8 @@ void juggle() {
     const Vector3 back = ahead(him.yaw + kPi);
     for (const Entity c : cars)
         if (there(c)) push(c, vec(back.x * 5, back.y * 5, 1));
-    g_quick = 9;
     const float away = him.yaw + him.side * 1.5f;  // it was not him
-    for (const double end = g_now + 2.8; !g_hurt && g_now < end && step();) watch(), turnTo(away, 4), g_pose = &kHips;
+    if (!g_hurt) perform({{.35f, &pose::Shrug}, {1.4f, &pose::Shrug}, {1.9f, &pose::Scratch}, {2.9f, &pose::Scratch}, {3.3f, &pose::Stand}}, 1, [&](float) { return watch(), turnTo(away, 4), !struck(); });
     him.was = him.at;
 }
 
@@ -304,23 +313,20 @@ void bowl() {
     float looked = 0;
     for (const double end = g_now + 25; g_now < end && looked < .8f && him.dist > 12;) {  // he waits until they look
         if (!step()) return;
-        watch(), turnTo(heading(him.at, me.at), 3), g_pose = &kHips;
+        watch(), turnTo(heading(him.at, me.at), 3), g_pose = &pose::Hips;
         if (him.faced) looked += g_dt;
         if (struck()) return wound();
     }
-    for (const double end = g_now + 1; g_now < end;) {
-        if (!step()) return;
-        turnTo(heading({}, way), 5), g_pose = g_now > end - .55 ? &kBowlPose : &kWind;
-    }
+    if (!perform({{.4f, &pose::Stand}, {1.1f, &pose::BowlBack}, {1.2f, &pose::BowlBack}, {1.5f, &pose::BowlOut, kFaster}}, 1, [&](float) { return turnTo(heading({}, way), 5), true; })) return;
     if (!there(ball)) return;
     for (Pin& p : pins) p.at = where(p.what), ENTITY::SET_ENTITY_DYNAMIC(p.what, TRUE);
     ENTITY::FREEZE_ENTITY_POSITION(ball, FALSE), ENTITY::SET_ENTITY_DYNAMIC(ball, TRUE);
     playAt("lift", him.at, 90), playAt("swish", him.at, 90);
     say("he bowls");
-    g_quick = 18;
+    g_pose = &pose::BowlEnd;
     for (const double begun = g_now; g_now < begun + 1.05;) {  // no brake holds it
         if (!step() || !there(ball)) return;
-        push(ball, vec(way.x * 18, way.y * 18, -.6f)), g_pose = &kBowlPose;
+        push(ball, vec(way.x * 18, way.y * 18, -.6f));
     }
     playAt("bins", vec(him.at.x + way.x * 18, him.at.y + way.y * 18, him.at.z + 1), 140);
     for (const double end = g_now + 2; g_now < end;)
@@ -331,7 +337,11 @@ void bowl() {
     say("%d of %d are down", down, static_cast<int>(pins.size()));
     if (strike) showNotification("El Silbón: STRIKE!");
     playAt(strike || down > 3 ? "laugh" : "groan", him.at, 90);
-    for (const double end = g_now + 3; g_now < end && step();) watch(), turnTo(heading(him.at, me.at), 4), g_quick = 9, g_pose = strike || down > 3 ? &kFlex : &kHips;
+    const bool good = strike || down > 3;
+    if (!good || !dance(kDances[3], kBaseClip)) g_pose = good ? &pose::Flex : &pose::Shrug;
+    else g_pose = nullptr;
+    for (const double end = g_now + 3; g_now < end && step();) watch(), turnTo(heading(him.at, me.at), 4);
+    if (him.clip) halt();
     him.was = him.at;
 }
 
@@ -341,18 +351,15 @@ void bowl() {
 bool hop(Vector3 to, float high) {
     const Vector3 from = him.at;
     const float time = std::clamp(flat(from, to) / 13, .55f, 1.5f), yaw = heading(from, to);
-    him.sink = 0, g_quick = 12;
+    if (!perform({{.22f, &pose::Crouch}}, 1, [&](float) { return turnTo(yaw, 9), watch(), true; })) return false;
     for (const double begun = g_now; g_now < begun + time;) {
         if (!step()) return false;
         const float t = std::min(1.f, static_cast<float>(g_now - begun) / time);
         stand(vec(mix(from.x, to.x, t), mix(from.y, to.y, t), mix(from.z, to.z, t) + high * 4 * t * (1 - t)));
-        turnTo(yaw, 9), watch(), g_pose = &kReach;
+        turnTo(yaw, 9), watch(), g_pose = t < .7f ? &pose::Leap : &pose::Tuck;
     }
     stand(to), playAt("thud", to, 110);
-    g_quick = 15, him.sink = .5f;
-    for (const double end = g_now + .4; g_now < end; turnTo(heading(him.at, me.at), 5), watch(), g_pose = &kPerchDown)
-        if (!step()) return false;
-    return true;
+    return perform({{.1f, &pose::Land, kFaster}, {.22f, &pose::Land}, {.55f, &pose::Stand}}, 1, [&](float) { return turnTo(heading(him.at, me.at), 5), watch(), true; });
 }
 
 // FALSE when there are no roofs about.
@@ -399,8 +406,8 @@ bool roofs() {
         found = floorAt(me.at.x + to.x * d, me.at.y + to.y * d, me.at.z - 1, &down, 2.6f, 5) && roomAt(down) && openSky(down) && !deep(down, .6f);
     }
     g_kind = kUsual;
-    if (!found) return vanish(), wait(6), true;
-    if (hop(down, 2)) g_rest = g_now + .8, him.sink = 0;
+    if (!found) haunt(9);  // the ghost sinks down the wall
+    else if (hop(down, 2)) g_rest = g_now + .8;
     return true;
 }
 
@@ -413,14 +420,14 @@ bool atBeach() {
 // He lies in the sun and hurts nobody.
 void beach(bool called) {
     if (!make()) return;
-    grow(1), dress();
+    dress();
     Vector3 spot;
     bool found = false;
-    for (int i = 0; i < 60 && !found; i++) {
+    for (int i = 0; i < 90 && !found; i++) {
         const Vector3 to = ahead(rnd(0, 2 * kPi));
         const float d = rnd(22, 60);
-        found = groundAt(me.at.x + to.x * d, me.at.y + to.y * d, d, &spot) && roomAt(spot) && openSky(spot) && !inView(spot);
-        if (i % 6 == 5) frame(), seePlayer();
+        found = groundAt(me.at.x + to.x * d, me.at.y + to.y * d, d, &spot) && roomAt(spot) && openSky(spot) && !onScreen(up(spot, 2.3f)) && !inView(spot);
+        if (!found && i % 6 == 5) frame(), seePlayer();
     }
     if (!found) {
         if (called) showNotification(tr("El Silbón: no room to sunbathe here", "El Silbón: itt nincs hely napozni"));
@@ -443,14 +450,15 @@ void beach(bool called) {
     bool lies = false;
     double up_ = 0, waved = 0;
     static bool hinted;
-    while (step() && (called || !isNight()) && him.dist < 230 && !g_press) {
+    while (step() && (called || !isNight()) && him.dist < 600 && !g_press) {
         watch();
         if (him.seen && him.dist < 25 && !hinted) hinted = true, tell(tr("By day he does no harm. He only sunbathes.", "Nappal nem bánt senkit. Csak napozik."));
-        if (!lies && g_now > up_ && clipReady(kSunDict)) playClip(him.ped, kSunDict, kBaseClip, true), lies = true, g_pose = nullptr;
+        if (!lies && g_now > up_ && clipReady(kSunDict)) dance(kSunDict, kBaseClip), lies = true, g_pose = nullptr;
         if (lies && struck()) halt(), lies = false, up_ = g_now + 4, playAt("groan", him.at, 40);  // now really
-        if (!lies && g_now < up_) turnTo(heading(him.at, me.at), 5), g_pose = &kHips;
+        if (!lies && g_now < up_) turnTo(heading(him.at, me.at), 5), g_pose = g_now < up_ - 2 ? &pose::Shrug : &pose::Hips;
         if (lies && him.dist < 9 && g_now > waved) waved = g_now + 15;
-        if (lies) g_pose = photo() ? &kFlex : g_now < waved - 12.5 ? &kWave : nullptr;
+        if (lies && g_now < waved - 12.5) between(pose::WaveA, pose::WaveB, swing(9));
+        else if (lies) g_pose = photo() ? &pose::Flex : nullptr;
     }
     for (const Object o : things) keep(o, 0, true);
     for (Thing& t : g_things)
@@ -461,37 +469,41 @@ void beach(bool called) {
 
 // ---- The mini ----
 
+// A trick of theirs was broken off. When it was the game that took him, hunt() brings him back.
+void broken() {
+    if (there(him.ped)) breakOff(), wait(20);
+}
+
 // He comes up to their knee and kicks their ankles. That is all he can do, and three bullets are enough for him.
 void miniHunt() {
     Act act("mini");
     static bool hinted;
     int lives = 3;
-    double kick = 0, squeak = g_now + 1, hurt = 0;
-    for (const double end = g_now + 100;;) {
-        if (!step()) return breakOff(), wait(20);
+    double kicked = -9, next = 0, squeak = g_now + 1, hurt = 0;
+    bool hit = false;
+    for (;;) {
+        if (!step()) return broken();
+        if (morning()) return;
         watch();
-        if (!him.seen && him.dist > 130) return lose();
-        if (g_now > end) return say("the mini has had enough"), playAt("mini_laugh", him.at, 60), vanish(), wait(relief());
         if (me.car.valid() && me.speed > 5 && him.dist < 2.3f) lives = 0, say("run over");
         else if (struck(.12)) lives--, hurt = g_now + .5, playAt("mini_hurt", him.at, 60), say("the mini is hit");
         if (lives <= 0) break;
         if (g_now > squeak) squeak = g_now + rnd(7, 12), both(kWhistleL, "wmini", g_whistleFrom = heading(me.at, him.at), g_whistleLoud = std::clamp(1.1f - him.dist / 60, .15f, .9f));
         if (!hinted && him.seen && him.dist < 25) hinted = true, tell(tr("The mini Silbón. He only kicks your ankles. Shoot him, or run him over.", "A mini Silbón. Csak a bokádat rugdossa. Lődd le, vagy üsd el."));
-        if (g_now < hurt || dogNear()) {
-            stride(0, .35f);
-            continue;
-        }
-        const float reach = me.car.valid() ? 1.9f : .8f;
-        stride(him.dist > reach ? std::clamp(me.speed + 1.5f, 4.5f, 7.5f) : 0, .35f);
-        if (him.dist < reach + .2f && g_now > kick && std::fabs(him.at.z + 1 - me.at.z) < 1.2f) {
-            kick = g_now + rnd(.9f, 1.3f);
-            playAt(me.car.valid() ? "bang" : "kick", him.at, 40);
-            PAD::SET_CONTROL_SHAKE(0, 120, 130);
+        const float t = static_cast<float>(g_now - kicked);
+        g_quick = t < .5f ? 40.f : kQuick;
+        g_pose = g_now < hurt ? &pose::Stagger : t < .17f ? &pose::KickBack : t < .34f ? &pose::KickOut : t > .7f && g_now < next ? &pose::Flex : nullptr;
+        if (t > .24f && !hit) {
+            hit = true;
+            if (him.dist < 2.4f) playAt(me.car.valid() ? "bang" : "kick", him.at, 40), PAD::SET_CONTROL_SHAKE(0, 120, 130);
             const int has = ENTITY::GET_ENTITY_HEALTH(me.ped);
-            if (!me.car.valid() && has > ENTITY::GET_ENTITY_MAX_HEALTH(me.ped, FALSE) * 6 / 10) ENTITY::SET_ENTITY_HEALTH(me.ped, has - 2, him.ped, FALSE, FALSE);
+            if (him.dist < 1.3f && !me.car.valid() && has > ENTITY::GET_ENTITY_MAX_HEALTH(me.ped, FALSE) * 6 / 10) ENTITY::SET_ENTITY_HEALTH(me.ped, has - 2, him.ped, FALSE, FALSE);
             if (rnd(0, 1) < .3f) playAt("mini_laugh", him.at, 40);
         }
-        g_pose = g_now < kick - .75 ? &kKick : nullptr, g_quick = 26;
+        const float reach = me.car.valid() ? 1.9f : .8f;
+        const bool stays = g_now < hurt || t < .5f || dogNear() || (me.adrift && him.dist < (him.behind ? 115 : 170));
+        come(stays || him.dist < reach ? 0 : std::clamp(me.speed + 1.5f, 4.5f, 7.5f), .35f);
+        if (!stays && him.dist < reach + .2f && g_now > next && std::fabs(him.at.z + 1 - me.at.z) < 1.2f) kicked = g_now, next = g_now + rnd(1.1f, 1.6f), hit = false;
     }
     // And off he flies.
     const Vector3 from = him.at, way = ahead(me.car.valid() && me.speed > 5 ? heading({}, me.way) : heading(me.at, him.at));
@@ -500,6 +512,7 @@ void miniHunt() {
     for (const double begun = g_now; g_now < begun + 1.5;) {
         if (!step()) break;
         const float t = static_cast<float>(g_now - begun);
+        between(pose::FlailA, pose::FlailB, swing(24)), g_quick = 30;
         him.at = vec(from.x + way.x * 19 * t, from.y + way.y * 19 * t, from.z + 11 * t - 2 * t * t);
         place(him.ped, up(him.at, him.root));
         ENTITY::SET_ENTITY_ROTATION(him.ped, vec(t * 15, t * 9, him.yaw), 2, TRUE);
@@ -515,76 +528,89 @@ void miniHunt() {
 
 // ---- The giant ----
 
-// Higher than the houses, and as slow to turn as a ship. He can be killed. It takes a while.
+// As high as a house of eight floors, and as slow to turn as a ship. He can be killed. It takes a while.
 void giantHunt() {
     Act act("giant");
     constexpr float kHits = 250;
     static bool hinted;
-    double caught = 0, blast = 0;
-    float walked = 0, near_ = 0, peers = 0;
+    const float s = him.size;
+    double blast = 0;
+    float walked = 0, near_ = 0;
     Vector3 last = him.at;
     g_life = 1, g_hurlAt = g_now + 12;
-    playAt("giant", up(him.at, 12), 400);
-    for (const double end = g_now + 200;;) {
-        if (!step()) return breakOff(), wait(20);
+    playAt("giant", up(him.at, 2.2f * s), 450);
+    for (;;) {
+        if (!step()) return g_life = -1, broken();
+        if (morning()) return void(g_life = -1);
         watch(), stir();
-        if ((!him.seen && (him.dist > 280 || (g_now > end && him.dist > 40))) || g_now > end + 90) return vanish(), lose();
         if (const Hit hit = struck(.07)) g_life -= (hit == kHeadShot ? 2 : 1) / kHits;
-        if (g_now > blast && FIRE::IS_EXPLOSION_IN_SPHERE(-1, up(him.at, 6), 8)) g_life -= 16 / kHits, blast = g_now + .6, playAt("groan", up(him.at, 10), 200);
+        if (g_now > blast && FIRE::IS_EXPLOSION_IN_SPHERE(-1, up(him.at, 1.1f * s), 1.45f * s)) g_life -= 16 / kHits, blast = g_now + .6, playAt("groan", up(him.at, 1.8f * s), 250);
         if (g_life <= 0) break;
         if (!hinted && him.seen) hinted = true, tell(tr("The giant Silbón. He is fast, but he turns slowly. Get into a house, there he cannot reach you. Or shoot, a lot.", "Az óriás Silbón. Gyors, de lassan fordul. Menj be egy házba, ott nem ér el. Vagy lődd, nagyon sokat."));
         walked += flat(last, him.at), last = him.at;
-        if (walked > 4.6f) {  // the ground shakes
-            walked = 0, playAt("step", him.at, 260);
-            if (him.dist < 70) PAD::SET_CONTROL_SHAKE(0, 150, static_cast<int>(200 * (1 - him.dist / 70)));
+        if (walked > .84f * s) {  // the ground shakes
+            walked = 0, playAt("step", him.at, 300);
+            if (him.dist < 110) PAD::SET_CONTROL_SHAKE(0, 150, static_cast<int>(220 * (1 - him.dist / 110)));
         }
-        feel(std::clamp(.75f - him.dist / 130, 0.f, .7f));
-        const bool rest = g_now < g_rest || dogNear() || me.adrift;
-        if (me.indoors) {  // he looks in, and it is no use
-            const bool at = him.dist < 11;
-            stride(at || rest ? 0 : 6.8f, 2);
-            g_pose = at ? &kPick : nullptr, g_quick = 2.5f, near_ = 0;
-            peers = at ? peers + g_dt : peers;
-            if (at && !playing(kSpeakL) && rnd(0, 1) < g_dt / 9) whisper(3);
-            if (peers > 26) return say("they are in a house: he gives up"), lose();
+        feel(std::clamp(.75f - him.dist / 200, 0.f, .7f));
+        const bool rest = g_now < g_rest || dogNear() || g_menuOpen || (me.adrift && him.dist < (him.behind ? 115 : 170));
+        g_pose = nullptr, g_quick = 4;
+        if (me.indoors) {  // he looks in, and it is no use: he waits for them
+            const bool at = him.dist < 2 * s;
+            if (at) g_pose = &pose::Peer, g_quick = 2.2f, near_ = 0;
+            come(at || rest ? 0 : 7.4f, 2);
+            if (at && !playing(kSpeakL) && rnd(0, 1) < g_dt / 12) whisper(3);
             continue;
         }
-        if (!rest && me.car.valid() && him.dist < 7) {
-            if (g_tosses < 2) toss();
-            else return sack("picked out of the car by the giant");
+        if (!rest && me.car.valid() && him.dist < 1.27f * s) {
+            if (g_tosses >= 2 || me.bike) return sack(me.bike ? "picked off the bike by the giant" : "picked out of the car by the giant");
+            toss();
             last = him.at;
             continue;
         }
-        near_ = him.dist < 4.8f && !me.car.valid() ? near_ + g_dt : 0;
-        if (!rest && near_ > .8f) {  // he stoops for them
-            playAt("groan", up(him.at, 8), 160);
-            g_pose = &kPick, g_quick = 4;
-            for (const double from = g_now; g_now < from + 1.15;)
-                if (!step()) return breakOff(), wait(20);
+        near_ = him.dist < .87f * s && !me.car.valid() ? near_ + g_dt : 0;
+        if (!rest && near_ > .7f) {  // he stoops for them: his hand goes to where they are about to be
+            playAt("groan", up(him.at, 1.5f * s), 200);
+            const Vector3 from = him.at;
+            halt();
+            const bool down = perform({{1.1f, &pose::Stoop}, {1.3f, &pose::Scoop}}, 1, [&](float t) {
+                if (t > .75f) return true;
+                const Vector3 hand = palm(1, pose::Stoop);
+                const float part = ease(t / .75f), left = 1.1f - t;
+                Vector3 feet = vec(me.at.x + me.way.x * left - hand.x + him.at.x, me.at.y + me.way.y * left - hand.y + him.at.y, him.at.z);
+                const float d = flat(from, feet), most = std::min(1.f, .4f * s / std::max(.1f, d)) * part;
+                feet = vec(mix(from.x, feet.x, most), mix(from.y, feet.y, most), him.at.z);
+                floorAt(feet.x, feet.y, feet.z, &feet, 2.5f, 4);
+                return turnTo(heading(him.at, me.at), 1), stand(feet), true;
+            });
+            if (!down) return g_life = -1, broken();
             watch();
-            if (him.dist < 5.2f && !me.indoors) return sack("picked up by the giant");
-            caught = g_now, near_ = 0, g_rest = g_now + 1.6;
-            playAt("thud", him.at, 160);
+            if (flat(palm(1), me.at) < .3f * s && !me.indoors && !me.car.valid()) return sack("picked up by the giant");
+            near_ = 0, g_rest = g_now + 1.8;
+            playAt("thud", him.at, 200);
+            last = him.at;
+            continue;
         }
         if (!rest && g_set.on[kHurl] && him.seen && him.dist > 24 && him.dist < 110 && g_now > g_hurlAt && hurl()) {
             last = him.at;
             continue;
         }
-        g_pose = g_now < caught + .8 ? &kPick : nullptr, g_quick = 5;
-        stride(rest ? 0 : 6.8f, 2);
+        come(rest ? 0 : 7.4f, 2);
     }
     // He falls like a tree.
     say("the giant falls");
-    g_life = -1, halt(), g_pose = nullptr, quiet(.5f);
-    playAt("giant_die", up(him.at, 10), 400);
+    g_life = -1, halt(), quiet(.5f);
+    playAt("giant_die", up(him.at, 1.8f * s), 450);
+    perform({{.5f, &pose::Stagger, kSlower}, {.9f, &pose::Stagger}});
     const Vector3 f = ahead(him.yaw);
-    for (const double begun = g_now; g_now < begun + 2.4;) {
+    for (const double begun = g_now; g_now < begun + 3.4;) {
         if (!step()) break;
-        const float t = std::min(1.f, static_cast<float>(g_now - begun) / 2.4f), a = kPi / 2 * t * t * t;
-        place(him.ped, vec(him.at.x - f.x * him.root * std::sin(a), him.at.y - f.y * him.root * std::sin(a), him.at.z + him.root * std::cos(a) + .9f * std::sin(a)));
+        const float t = static_cast<float>(g_now - begun) / 3.4f, a = kPi / 2 * std::min(1.f, t * t * t);
+        g_pose = t < .5f ? &pose::FlailA : &pose::Fall, g_quick = 3;
+        place(him.ped, vec(him.at.x - f.x * him.root * std::sin(a), him.at.y - f.y * him.root * std::sin(a), him.at.z + him.root * std::cos(a) + .16f * s * std::sin(a)));
         ENTITY::SET_ENTITY_ROTATION(him.ped, vec(a, 0, him.yaw), 2, TRUE);
     }
-    playAt("giant_fall", him.at, 400);
+    playAt("giant_fall", him.at, 450);
     PAD::SET_CONTROL_SHAKE(0, 900, 255);
     for (const double end = g_now + 5; g_now < end && step();) {}
     if (!there(him.ped)) return;

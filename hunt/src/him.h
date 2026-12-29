@@ -1,15 +1,24 @@
 // The player and him: where they are, what can be seen, his figure, and how he gets about.
 #pragma once
 #include <atomic>
+#include <deque>
+#include <initializer_list>
 
 #include "game.h"
+#include "poses.h"
 
 namespace {
 
 HMODULE g_module;
 std::atomic<int> g_press;  // the key: 1, with Shift 2
 
-constexpr uint64_t kHim = 0xFB75855BEE950259ull;      // el_silbon
+// His three figures: a ped's bones can be scaled in the game, but not that far
+constexpr struct {
+    uint64_t model;  // el_silbon, el_silbon_giant, el_silbon_mini
+    float size;      // times himself
+    const char* name;
+    const wchar_t* mark;
+} kBodies[] = {{0xFB75855BEE950259ull, 1, "he", L""}, {0x1A7C36678799BFF7ull, 10, "the giant", L"giant"}, {0xDF94628884225AD3ull, .27f, "the mini", L"mini"}};
 constexpr uint64_t kStandIn = 0xE020EF3A1A48776Full;  // a_m_x_aa_vagrant_mixed_mixed_low_00: when his own figure is not in the game
 constexpr uint32_t kUpDict = 0xFC0BAAB5, kUpClip = 0x44E21C90;  // ambient@scenarios@shared@on_ground@getup@fromass@male_a@base, base
 constexpr uint32_t kMove = 0xE61DC582;                          // move: the clip of each gait
@@ -21,34 +30,10 @@ constexpr struct {
 
 constexpr float kSwamp[][3] = {{-3990.f, -3000.f, 5.f}, {-5282.f, -2947.3f, 3.5f}, {-4840.1f, -3401.9f, 2.9f}};  // dry ground in Grassrivers
 
-// What his body does on top of the game's own movement: degrees about each bone's X, Y and Z, worked out on his figure with
-// the arms hanging down.
-constexpr int kBones[] = {14411, 14412, 14413, 14284, 21030, 37873, 46065, 53675, 54187, 34606, 22798, 65478, 6884, 55120, 43312};  // SKEL_Spine1 to 3, Neck1, Head, UpperArm, Forearm, Hand, Thigh, Calf: left, right
-constexpr int kJoints = 15, kHead = 4;
-struct Pose {
-    float v[kJoints][3];
-};
-constexpr Pose kWounded{{{0, 10, 0}, {0, 10, 0}, {0, 9, 0}, {0, 8, 0}, {0, 12, 0}, {19, -27, 4}, {-26, -14, -13}, {-2, 95, 0}, {16, 76, 0}, {0, 4, 62}, {0, 13, -72}}};  // bent over, both hands on his belly
-constexpr Pose kReach{{{0, 10, 0}, {0, 10, 0}, {0, 8, 0}, {0, 0, 0}, {0, -8, 0}, {-9, 75, -32}, {9, 75, 32}, {57, 28, 0}, {-57, 28, 0}, {0, -14, -39}, {0, -14, 39}}};      // both palms out before him
-constexpr Pose kLift{{{0, -3, 0}, {0, -3, 0}, {0, 0, 0}, {0, -6, 0}, {0, -14, 0}, {-31, 123, -12}, {31, 123, 12}, {34, 13, 0}, {-34, 13, 0}, {0, -10, -69}, {0, -10, 69}}};  // both palms up, 2.9 m over his feet
-constexpr Pose kCrawlA{{{0, 36, 0}, {0, 34, 0}, {0, 30, 0}, {0, -28, 0}, {0, -45, 0}, {31, 35, -70}, {-52, -3, 67}, {-9, -15, 0}, {26, -15, 0}, {0, -4, 0}, {0, 1, 5}, {0, 87, 0}, {0, 37, 0}, {0, -105, 0}, {0, -105, 0}}};  // on all fours: left hand and leg before
-constexpr Pose kCrawlB{{{0, 36, 0}, {0, 34, 0}, {0, 30, 0}, {0, -28, 0}, {0, -45, 0}, {52, -3, -67}, {-31, 35, 70}, {-26, -15, 0}, {9, -15, 0}, {0, 1, -5}, {0, -4, 0}, {0, 37, 0}, {0, 87, 0}, {0, -105, 0}, {0, -105, 0}}};  // and the right ones
-constexpr Pose kPerchUp{{{0, 12, 0}, {0, 10, 0}, {0, 8, 0}, {0, 0, 0}, {0, 6, 0}, {-8, 63, -70}, {19, 70, 58}, {22, 86, 0}, {-28, 86, 0}, {0, -47, -25}, {0, -46, 22}, {0, 70, 0}, {0, 70, 0}, {0, -115, 0}, {0, -115, 0}}};  // crouched on a roof, both fists up
-constexpr Pose kPerchDown{{{0, 26, 0}, {0, 22, 0}, {0, 18, 0}, {0, 0, 0}, {0, -20, 0}, {37, 35, -70}, {-37, 35, 70}, {2, -15, 0}, {-2, -15, 0}, {0, 0, -22}, {0, 0, 22}, {0, 70, 0}, {0, 70, 0}, {0, -115, 0}, {0, -115, 0}}};  // and down
-constexpr Pose kHold{{{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {-9, 0, -7}, {0, 0, 0}, {14, 37, 0}, {0, 0, 0}, {0, 30, -59}}};  // an umbrella in his right hand
-constexpr Pose kPick{{{0, 34, 0}, {0, 30, 0}, {0, 26, 0}, {0, -12, 0}, {0, -14, 0}, {0, 0, 0}, {-29, 49, 70}, {0, 0, 0}, {10, -15, 0}, {0, 0, 0}, {0, -10, -4}}};  // picks something up
-constexpr Pose kDustA{{{0, 4, 0}, {0, 4, 0}, {0, 4, 0}, {0, 10, 0}, {0, 16, 0}, {-24, 5, 43}, {-21, 35, 37}, {-29, 39, 0}, {-35, 64, 0}, {0, -69, 43}, {0, -16, -20}}};  // the hat in his left hand, and he dusts it with the right
-constexpr Pose kDustB{{{0, 4, 0}, {0, 4, 0}, {0, 4, 0}, {0, 10, 0}, {0, 16, 0}, {-24, 5, 43}, {-7, 10, 49}, {-29, 39, 0}, {-28, 65, 0}, {0, -69, 43}, {0, 11, -12}}};
-constexpr Pose kFlex{{{0, -4, 0}, {0, -4, 0}, {0, -2, 0}, {0, 0, 0}, {0, -4, 0}, {-10, 76, -8}, {10, 76, 8}, {-34, 69, 0}, {34, 69, 0}, {0, -22, 61}, {0, -22, -61}}};  // shows his arms
-constexpr Pose kHips{{{0, -3, 0}, {0, -3, 0}, {0, 0, 0}, {0, 0, 0}, {0, -4, 0}, {25, -25, -18}, {-25, -25, 18}, {45, 50, 0}, {-45, 50, 0}, {0, 33, -18}, {0, 33, 18}}};  // hands on his hips
-constexpr Pose kWave{{{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {23, 70, 51}, {0, 0, 0}, {-20, 62, 0}, {0, 0, 0}, {0, -17, 17}}};  // waves
-constexpr Pose kWind{{{0, -4, 0}, {0, -4, 0}, {0, -4, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {61, 6, 30}, {0, 0, 0}, {13, 92, 0}, {0, 0, 0}, {0, 10, 11}}};  // reaches back to throw
-constexpr Pose kThrow{{{0, 14, 0}, {0, 12, 0}, {0, 10, 0}, {0, 0, 0}, {0, -10, 0}, {0, 0, 0}, {-11, 87, 28}, {0, 0, 0}, {-33, -15, 0}, {0, 0, 0}, {0, -4, -3}}};  // and throws
-constexpr Pose kGrab{{{0, 24, 0}, {0, 20, 0}, {0, 16, 0}, {0, -10, 0}, {0, -22, 0}, {43, 16, -70}, {-43, 16, 70}, {-6, -15, 0}, {6, -15, 0}, {0, 2, -3}, {0, 2, 3}}};  // both hands on a bumper
-constexpr Pose kJuggleA{{{0, -3, 0}, {0, -3, 0}, {0, 0, 0}, {0, -6, 0}, {0, -12, 0}, {-45, 45, 70}, {44, 0, -33}, {-49, 77, 0}, {47, 29, 0}, {0, -55, -13}, {0, -33, -29}}};  // juggles
-constexpr Pose kJuggleB{{{0, -3, 0}, {0, -3, 0}, {0, 0, 0}, {0, -6, 0}, {0, -12, 0}, {-44, 0, 33}, {45, 45, -70}, {-47, 29, 0}, {49, 77, 0}, {0, -33, 29}, {0, -55, 13}}};
-constexpr Pose kBowlPose{{{0, 28, 0}, {0, 24, 0}, {0, 18, 0}, {0, -14, 0}, {0, -20, 0}, {6, 1, -20}, {-32, 59, 70}, {12, 30, 0}, {35, -15, 0}, {0, -30, 11}, {0, 68, 35}}};  // sends a car on its way
-constexpr Pose kKick{{{0, -4, 0}, {0, -4, 0}, {0, 0, 0}, {0, 0, 0}, {0, 8, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {0, 62, 0}, {0, 0, 0}, {0, -8, 0}}};
+// What poses.h turns, and his legs, which bend() works out: SKEL_*, left and right
+constexpr int kBones[kJoints] = {14411, 14412, 14413, 14284, 21030, 37873, 46065, 53675, 54187, 34606, 22798};
+constexpr int kLegs[][2] = {{65478, 6884}, {55120, 43312}, {45454, 33646}};  // thigh, calf, foot
+constexpr float kQuick = 13;  // how fast he gets from one pose into the next
 
 void tell(const char* text) {
     if (!hudHint("El Silbón", text, 9)) showNotification(text);
@@ -75,6 +60,17 @@ struct {
     bool heli, bike, big;     // what they sit in
     bool indoors, adrift;     // adrift: in the air or on the water, where he cannot stand
 } me;
+
+std::deque<Vector3> g_trail;  // the way they went, on the ground, for him to follow
+bool waterAt(float x, float y, float* level);
+void track() {
+    Vector3 ground = up(where(me.car.valid() ? me.car : me.ped), -me.high);
+    float water;
+    if (waterAt(ground.x, ground.y, &water)) ground.z = std::max(ground.z, water - 1.3f);  // he wades
+    if (!g_trail.empty() && flat(g_trail.back(), ground) < 5) return;
+    g_trail.push_back(ground);
+    if (g_trail.size() > 6000) g_trail.pop_front();
+}
 
 void seePlayer() {
     static double ask, last;
@@ -109,6 +105,7 @@ void seePlayer() {
     me.indoors = INTERIOR::GET_INTERIOR_FROM_ENTITY(me.ped) != 0;
     me.high = ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(body, FALSE);
     me.adrift = me.high > 12 || (me.car.valid() ? ENTITY::IS_ENTITY_IN_WATER(me.car) : PED::IS_PED_SWIMMING(me.ped));
+    track();
 }
 
 // ---- Him ----
@@ -118,22 +115,29 @@ void (*g_went)(int);    // ElSilbon.dll: 0 before he is put into the world, 1 wh
 
 struct {
     Ped ped;
-    bool own, told;      // his own figure, and ElSilbon.dll knows that it went well
+    bool own, told;      // a figure of his own, and it is known that it went well
+    int kind, model;     // which of kBodies was asked for, and which he is
+    float body = 1;      // how large that one is
     bool shown;          // he is in the world at AT; else he is hidden
+    bool away;           // hidden, and still about: he is on his way where nobody looks
     bool seen, faced;    // on the screen with nothing in between; in the middle of it, and near enough to stare
     Vector3 at;          // his feet
     float yaw;
     float root, dist, side = 1, tilt;  // his middle over his feet; metres from the player; his head: which way, how far
     float size = 1;      // times himself: the mini, the giant, and he folded up on a car seat
-    float sunk, sink;    // metres his body hangs lower than his bones would have it, and should
-    bool shaped;         // his bones are scaled or sunk
+    Pose bent = pose::Stand, rush;    // his bones as they are turned now, and how fast they turn
+    bool bowed, shaped;  // there is something of that; his bones are scaled or moved
+    float firm_;         // 1 when a pose has his legs, 0 when the game has them
+    float sunk, tips, down;      // metres he hangs lower than his bones would have it; degrees his pelvis leans; metres of SUNK his bones cannot do
+    float lean, shiver;  // degrees: to his side, and how much his arms shake
     bool bare, light;    // without his hat; without his sack
     Entity seat;         // what he sits in
+    bool clip;           // one of the game's movements runs on him, and not a gait
     bool low;            // on all fours
-    float paws;          // how far his hands and feet are in their stride
+    bool behind;         // far off, on their trail
+    float paws;          // how far his hands and feet are in their stride, 0 to 1
     double made;
     float sight;         // seconds in sight, for the log
-    Pose bent;           // his bones as they are turned now
 
     int gait;            // 0 stands, 1 to 3: kGaits
     bool ghost;          // the script moves him, not the game
@@ -148,7 +152,8 @@ struct {
 } him;
 const Pose* g_pose;      // what his bones go to, null for the game's own movement
 Pose g_live;             // a pose that moves
-float g_quick = 9;       // how fast they go there, a second
+float g_quick = kQuick;  // how fast they go there; 0: at once, for a movement that is worked out for every frame
+int g_mark;              // he on the map
 double g_rage, g_burns;  // he runs as he never did, and he is on fire, until
 float g_trim[4] = {1, 1, 1, 1};  // what the game's gaits are out by here
 int g_fails;             // how often in a row the game did not move him
@@ -163,7 +168,7 @@ void halt() {
     TASK::TASK_STAND_STILL(him.ped, -1);
     ENTITY::FREEZE_ENTITY_POSITION(him.ped, TRUE);
     ENTITY::SET_ENTITY_COLLISION(him.ped, FALSE, FALSE, FALSE);
-    him.gait = 0, him.ghost = him.low = false, him.pace = 0, him.given = g_now;
+    him.gait = 0, him.ghost = him.low = him.clip = him.behind = false, him.pace = 0, him.given = g_now;
 }
 void dismount() {  // out of whatever he sits in
     him.seat = {};
@@ -171,29 +176,34 @@ void dismount() {  // out of whatever he sits in
     halt();
 }
 
-// Size and sinking. The game scales a bone by 4 at most: a giant grows out of his hips and his back once more.
-constexpr int kRootBone = 63798, kHipBone = 56200, kBackBone = 11569;  // SKEL_ROOT, SKEL_Pelvis, SKEL_Spine_Root
+// Two bones carry him: his legs hang on the pelvis, and the rest of him on the root of his spine. ViceHook scales and moves both (it
+// refuses the one above them), by 1 m at most: how he is folded, how deep he sinks, and how he leans about his hip joints.
+constexpr int kHipBone = 56200, kBackBone = 11569;  // SKEL_Pelvis, SKEL_Spine_Root
+float rootOf(float size) {  // his middle over his soles
+    const float s = size / him.body;
+    return s * (1.015f * him.body + .056f) - .056f;
+}
 bool shape() {
-    const float first = std::min(him.size, 4.f), rest = him.size / first;
-    if (him.size == 1 && him.sunk < .005f) {
+    const float s = him.size / him.body, b = him.body, c = std::cos(him.tips * kPi / 180), n = std::sin(him.tips * kPi / 180), low = std::min(him.sunk, .9f);
+    if (him.sunk > low || him.down > 0) him.down = him.sunk - low, place(him.ped, up(him.at, him.root - him.down));  // the giant
+    if (std::fabs(s - 1) < .001f && him.sunk < .002f && him.tips == 0) {
         if (him.shaped)
-            for (int b : {kRootBone, kHipBone, kBackBone}) pedBoneTransformClear(him.ped, b);
+            for (int bone : {kHipBone, kBackBone}) pedBoneTransformClear(him.ped, bone);
         return him.shaped = false, true;
     }
     him.shaped = true;
-    bool done = pedBoneTransformSet(him.ped, kRootBone, 0, 0, -him.sunk, first, first, first) != FALSE;
-    if (rest > 1) done = done && pedBoneTransformSet(him.ped, kHipBone, 0, 0, 0, rest, rest, rest) && pedBoneTransformSet(him.ped, kBackBone, 0, .509f * (rest - 1), 0, rest, rest, rest);
-    return done;
+    const auto set = [&](int bone, float f, float u, float over) {  // F, U: from his hip joints to the bone, forward and up
+        if (!him.own) f = u = over = 0;
+        return pedBoneTransformSet(him.ped, bone, 0, std::clamp(s * (f * c + u * n - f), -1.f, 1.f), std::clamp((s - 1) * over + s * (u * c - f * n - u) - low, -1.f, 1.f), s, s, s) != FALSE;
+    };
+    return set(kHipBone, -.0121f - .0079f * b, .0561f - .4709f * b, 0) && set(kBackBone, -.02f * b, .094f * b, .5649f * b - .0561f);
 }
-bool grow(float size) {
-    him.size = 1, him.sunk = him.sink = 0, shape();
-    him.size = size;
-    if (shape()) return true;
+void grow(float size) {
+    him.size = him.body * std::clamp(size / him.body, .1f, 2.9f), him.root = rootOf(him.size);
+    if (shape()) return;
     say("his size cannot be changed here");
-    him.size = 1, shape();
-    return false;
+    him.size = him.body, shape();
 }
-float rootOf(float size) { return 1.072f * size - .056f; }  // his middle over his soles
 
 // What he wears. The other hats sit in his head at a quarter of their size.
 constexpr int kHatBone = 60761, kSackBone = 52158, kSantaBone = 63320, kPumpkinBone = 20289;  // PH_Hat, PH_BackpackPlayer, PH_ScubaMask, PH_Headphone
@@ -216,9 +226,9 @@ void dress() {
 }
 
 void unbend() {
-    g_pose = nullptr, g_quick = 9, him.bent = {}, him.tilt = him.sink = 0;
+    g_pose = nullptr, g_quick = kQuick, him.bent = pose::Stand, him.rush = {}, him.tilt = him.sunk = him.tips = him.lean = him.shiver = 0, him.bowed = false;
     pedBoneRotationClear(him.ped, 0);
-    if (him.sunk > 0) him.sunk = 0, shape();
+    shape();
 }
 
 void turnTo(float to, float speed) {
@@ -227,26 +237,74 @@ void turnTo(float to, float speed) {
     ENTITY::SET_ENTITY_HEADING(him.ped, him.yaw);
 }
 
-// Every frame: his bones a little nearer to where they should be
+// X, Y, Z degrees about a bone's axes as the model file has them, which is what poses.h is in. The game's are others: its y is
+// the file's -z, and its z the file's y. An elbow and a knee bend about that one.
+void turnBone(int bone, float x, float y, float z) {
+    constexpr float k = kPi / 180;
+    const float a = x * k, b = y * k, c = z * k;
+    pedBoneRotationSet(him.ped, bone, (a + std::atan2(std::sin(b) * std::sin(c), std::cos(c))) / k, std::asin(std::clamp(-std::cos(b) * std::sin(c), -1.f, 1.f)) / k, std::atan2(std::sin(b), std::cos(b) * std::cos(c)) / k);
+}
+
+// How a thigh, a calf and a foot turn while he sinks by SINK, for the foot to be FOOT (forward, up) from where it stands. For one of
+// size 1. The script that made poses.h has the same sum.
+void leg(float sink, const float* foot, float* turns) {
+    constexpr float kHip = 1.3654f, kAhead = -.1131f, kThigh = .694f, kCalf = .6778f, k = 180 / kPi;  // the hip over the ankle, the ankle before the hip
+    const float f = kAhead + foot[0], h = kHip - sink - foot[1], d = std::clamp(std::hypot(h, f), .3f, (kThigh + kCalf) * .9995f);
+    const float thigh = (std::atan2(f, h) + std::acos((kThigh * kThigh + d * d - kCalf * kCalf) / (2 * kThigh * d))) * k + 1.91f;
+    const float knee = std::acos(std::max(-1.f, (d * d - kThigh * kThigh - kCalf * kCalf) / (2 * kThigh * kCalf))) * k - 5.72f;
+    turns[0] = thigh, turns[1] = -knee, turns[2] = knee - thigh - 60 * foot[1];
+}
+
+// Every frame: his bones nearer to where they should be, like a heavy thing on a spring that does not swing: he starts slowly, and
+// comes to rest. His feet stay where they stand, however deep he bends.
 void bend() {
-    const float part = 1 - std::exp(-g_quick * g_dt);
-    if (him.sink > 0 || him.sunk > 0) him.sunk = him.sunk + (him.sink - him.sunk) * part, him.sunk = him.sink > 0 || him.sunk > .005f ? him.sunk : 0, shape();
-    float most = 0;
-    for (int i = 0; i < kJoints; i++)
-        for (int k = 0; k < 3; k++) {
-            const float want = (g_pose ? g_pose->v[i][k] : 0) + (i == kHead && k == 2 ? him.side * him.tilt : 0);
-            him.bent.v[i][k] += (want - him.bent.v[i][k]) * part;
-            most = std::max({most, std::fabs(him.bent.v[i][k]), std::fabs(want)});
-        }
-    if (most < .3f) return most > 0 ? unbend() : void();
-    for (int i = 0; i < kJoints; i++) pedBoneRotationSet(him.ped, kBones[i], him.bent.v[i][0], him.bent.v[i][1], him.bent.v[i][2]);
+    static_assert(offsetof(Pose, sink) == 33 * sizeof(float) && kFloats == 45);
+    const float *const goal = &(g_pose ? *g_pose : pose::Stand).v[0][0], w = g_quick, part = std::exp(-w * g_dt);
+    float *const is = &him.bent.v[0][0], *const rush = &him.rush.v[0][0], most = std::fabs(him.lean) + him.tilt;
+    for (int i = 0; i < kFloats; i++) {
+        const float off = is[i] - goal[i], c = (rush[i] + w * off) * g_dt;
+        is[i] = w ? goal[i] + (off + c) * part : goal[i], rush[i] = w ? (rush[i] - w * c) * part : 0;
+        if (i < 39) most = std::max(most, (i == 33 || i > 34 ? 90 : 1) * std::max(std::fabs(is[i]), std::fabs(goal[i])));  // metres, and degrees
+    }
+    if (most < .3f) return him.bowed ? unbend() : void();
+    him.bowed = true;
+    const bool stands = !him.gait && !him.clip && !him.seat.valid();  // else the game moves his legs
+    him.firm_ = std::clamp(him.firm_ + (stands ? 6 : -6) * g_dt, 0.f, 1.f);
+    for (int i = 0; i < kJoints; i++) {
+        const float* v = him.bent.v[i];
+        const bool arm = i > kHead;
+        const float shake = i > kHead && i < 9 ? him.shiver * std::sin(static_cast<float>(g_now) * 31 + i * 2.f) : 0;
+        if (arm || !him.clip) turnBone(kBones[i], v[0], v[1] + shake, v[2] + (i < 3 ? him.lean / 3 : i == kHead ? him.side * him.tilt : 0));
+        else turnBone(kBones[i], 0, 0, i == kHead ? him.side * him.tilt : 0);
+    }
+    const float hinge = him.clip ? 0 : him.bent.hinge;
+    him.tips = him.size < 2 && std::fabs(hinge * him.firm_) > .1f ? hinge * him.firm_ : 0;  // for the giant that would be more than a metre
+    turnBone(kBackBone, 0, hinge, 0), turnBone(kHipBone, 0, -him.tips, 0);
+    for (int side = 0; side < 2; side++) {
+        float turns[3] = {};
+        leg(him.bent.sink, him.bent.foot[side], turns);
+        for (int k = 0; k < 3; k++) turnBone(kLegs[k][side], 0, turns[k] * him.firm_ + (k ? 0 : him.tips), 0);
+    }
+    him.sunk = him.bent.sink * him.firm_ * him.size * (him.own ? 1 : .66f);
+    shape();
 }
 
 // To and fro between two poses, T from 0 to 1
 void between(const Pose& a, const Pose& b, float t) {
-    for (int i = 0; i < kJoints; i++)
-        for (int k = 0; k < 3; k++) g_live.v[i][k] = mix(a.v[i][k], b.v[i][k], t);
+    for (int i = 0; i < kFloats; i++) (&g_live.v[0][0])[i] = mix((&a.v[0][0])[i], (&b.v[0][0])[i], t);
     g_pose = &g_live;
+}
+float swing(float speed) { return .5f + .5f * std::sin(static_cast<float>(g_now) * speed); }
+
+// The middle of his hand: 0 the left one, 1 the right one. And between both, where he holds something large
+Vector3 palm(int side, const Pose& p = him.bent) {
+    const float *const h = p.hand[side], s = him.size, out = side ? -h[0] : h[0];
+    const Vector3 f = ahead(him.yaw), l = ahead(him.yaw + kPi / 2);
+    return vec(him.at.x + (l.x * out + f.x * h[1]) * s, him.at.y + (l.y * out + f.y * h[1]) * s, him.at.z + h[2] * s);
+}
+Vector3 palms(float over = 0) {
+    const Vector3 a = palm(0), b = palm(1);
+    return vec((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2 + over);
 }
 
 void umbrella(bool open);  // shows.h
@@ -255,49 +313,69 @@ void hide() {
     if (him.ped.valid()) {
         ENTITY::SET_ENTITY_VISIBLE(him.ped, FALSE);
         if (him.seat.valid()) dismount();
-        else if (him.gait || him.low) halt();
+        else if (him.gait || him.low || him.clip || him.behind) halt();
         unbend();
         umbrella(false);
         if (g_burns) g_burns = 0, FIRE::STOP_ENTITY_FIRE(him.ped, FALSE, FALSE), fade(kLoop, 0, .5f);
     }
-    him.shown = him.seen = him.faced = false;
+    him.shown = him.seen = him.faced = him.away = false;
 }
 
+// The first time the giant or the mini comes into the world, a mark on the disk says so, and goes once that went well. Should the
+// game not live through it, that one is left out from then on. ElSilbon.dll does the same for himself.
+std::wstring markOf(int i) {
+    const std::string version = EL_VERSION;
+    return g_home + L"ready\\" + kBodies[i].mark + L"_" + std::wstring(version.begin(), version.end()) + L".txt";
+}
+bool coming(int i) {
+    if (!i) return g_went(0), true;
+    const std::wstring path = markOf(i);
+    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return say("the game went down with %s once: delete ElSilbon\\ready\\%ls* to try again", kBodies[i].name, kBodies[i].mark), false;
+    const HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+    return true;
+}
+void came(int i) { i ? void(DeleteFileW(markOf(i).c_str())) : g_went(1); }
+
 void remove() {
+    if (g_mark) mapMarkerRemove(g_mark), g_mark = 0;
     if (there(him.ped)) {
         hide();
         alignas(16) Ped gone = him.ped;
         ENTITY::DELETE_ENTITY(reinterpret_cast<Any>(&gone));
     }
-    if (him.own && !him.told) g_went(1);
+    if (him.own && !him.told) came(him.model);
     him = {};
     g_burns = 0, g_life = -1;
 }
 
-// He exists from here on, hidden. The script waits while his model loads.
-bool make() {
-    static bool ownFailed;
-    if (there(him.ped)) return true;
-    him = {};
+// He exists from here on, hidden: himself, the giant or the mini, by SIZE. The script waits while his model loads.
+bool make(float size = 1) {
+    static bool bad[3];
+    const int kind = size > 2 ? 1 : size < .5f ? 2 : 0;
+    if (there(him.ped) && him.kind == kind) return grow(size), true;
+    remove();
     const Vector3 back = ahead(me.yaw + kPi), at = vec(me.at.x + back.x * 40, me.at.y + back.y * 40, me.at.z);
-    him.own = !ownFailed && g_figure && g_figure() == 1;
-    if (him.own) g_went(0);
-    if (him.own && !spawnPed(kHim, at, 0, &him.ped)) {
-        say("the game would not make his own figure: a stand-in comes");
-        g_went(1);
-        ownFailed = true, him = {};
+    Ped made{};
+    for (const int i : {kind, 0}) {
+        if (made.valid() || bad[i] || !g_figure || g_figure() != 1) continue;
+        if (!coming(i)) bad[i] = true;
+        else if (spawnPed(kBodies[i].model, at, 0, &made)) him.own = true, him.model = i, him.body = kBodies[i].size;
+        else made = {}, bad[i] = true, came(i), say("the game would not make the figure of %s", kBodies[i].name);
     }
-    if (!him.ped.valid() && !spawnPed(kStandIn, at, 0, &him.ped)) return say("the game would not make the stand-in either"), him = {}, false;
+    if (!made.valid() && !spawnPed(kStandIn, at, 0, &made)) return say("the game would not make the stand-in either"), him = {}, false;
+    him.ped = made, him.kind = kind;
     him.made = g_now, him.side = rnd(0, 1) < .5f ? 1.f : -1.f;
-    halt(), hide(), dress();
+    halt(), hide(), grow(size), dress();
     ENTITY::SET_ENTITY_AS_MISSION_ENTITY(him.ped, TRUE, TRUE);
     ENTITY::SET_ENTITY_INVINCIBLE(him.ped, TRUE);
-    ENTITY::SET_ENTITY_LOD_DIST(him.ped, 400);
+    ENTITY::SET_ENTITY_LOD_DIST(him.ped, 9000);
     PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(him.ped, TRUE);
     PED::SET_PED_CAN_RAGDOLL(him.ped, FALSE);
     PED::SET_PED_KEEP_TASK(him.ped, TRUE);
+    if (him.body != 1) PED::SET_PED_LEG_IK_MODE(him.ped, 0);  // that is made for legs of a man's length
     AUDIO::STOP_PED_SPEAKING(him.ped, TRUE);
-    say("%s is in the world, hidden", him.own ? "he" : "his stand-in");
+    say("%s is in the world, hidden, %.1f times himself", him.own ? kBodies[him.model].name : "his stand-in", him.size);
     seePlayer();
     return true;
 }
@@ -315,7 +393,7 @@ void put(Vector3 ground) {
     } else place(him.ped, up(ground, him.root + g_set.height));
     ENTITY::SET_ENTITY_HEADING(him.ped, him.yaw = heading(ground, me.at));
     ENTITY::SET_ENTITY_VISIBLE(him.ped, TRUE);
-    him.at = him.was = him.firm = ground, him.shown = true, him.dist = him.best = flat(ground, me.at), him.bestAt = g_now;
+    him.at = him.was = him.firm = ground, him.shown = true, him.away = false, him.dist = him.best = flat(ground, me.at), him.bestAt = g_now;
     him.sight = him.walked = him.asked = him.time = him.fall = him.astray = 0, him.ghostUntil = 0, him.inside = false;
 }
 void stand(Vector3 feet) { him.at = him.was = feet, place(him.ped, up(feet, him.root)); }
@@ -340,11 +418,38 @@ bool clipReady(uint32_t dict) {
     return STREAMING::HAS_ANIM_DICT_LOADED(static_cast<int>(dict)) != FALSE;
 }
 
+// One of the game's own movements runs on him. FALSE while it is still on its way.
+bool dance(uint32_t dict, uint32_t clip, bool loop = true) {
+    if (!clipReady(dict)) return false;
+    return playClip(him.ped, dict, clip, loop), him.gait = 0, him.clip = true;
+}
+
 // ---- A frame ----
 
 void fly();       // tricks.h: what is in the air
 void tidy(bool);  // tricks.h: what has to go
 void menu();      // menu.h
+
+// He on the map, wherever he is and however far, and how far that is
+void mark() {
+    static double again;
+    const bool about = there(him.ped) && (him.shown || him.away);
+    g_away = about ? flat(where(him.ped), where(me.ped)) : -1;
+    if (about == (g_mark != 0)) return;
+    if (!about) return mapMarkerRemove(g_mark), void(g_mark = 0);
+    if (g_now < again) return;
+    again = g_now + 3;
+    if (!(g_mark = mapMarkerAddForEntity(him.ped, VH_MARKER_OBJECTIVE))) return say("the game would not mark him on the map");
+    mapMarkerColour(g_mark, VH_MARKER_COLOUR_RED), mapMarkerScale(g_mark, 1.5f);
+}
+
+// A model that loads holds the script up, and then nobody paints: this second one goes on meanwhile.
+void keepPainting() {
+    for (;; WAIT(0)) {
+        if (!g_painted || seconds() < g_painted + .004) continue;
+        mark(), runPicture();
+    }
+}
 
 void frame() {
     WAIT(0);
@@ -352,18 +457,20 @@ void frame() {
     const double now = seconds();
     g_dt = static_cast<float>(std::min(.1, now - last));
     g_now += g_dt, last = now;
+    mark();
     runSounds();
     runPicture();
     menu();
     fly();
     tidy(false);
     if (him.shown) bend();
-    if (him.shown && g_set.light > 0 && him.dist < 130) {  // a little cold light on his face and chest, or he is black on black; red in his rage
+    if (him.own && !him.told && g_now > him.made + 5) him.told = true, came(him.model);
+    if (him.shown && g_set.light > 0) {  // a little cold light on his face and chest, or he is black on black, and more of it the farther he is; red in his rage
         const Vector3 to = ahead(heading(him.at, me.at));
         const bool fire = g_now < g_burns, red = fire || g_now < g_rage;
-        const float s = std::max(.4f, him.size);
+        const float s = std::max(.4f, him.size), more = std::clamp(1 + (g_away - 60) / 90, 1.f, 4.f) * std::max(1.f, s / 3);
         GRAPHICS::DRAW_LIGHT_WITH_RANGE(vec(him.at.x + to.x * 1.5f * s, him.at.y + to.y * 1.5f * s, him.at.z + 1.4f * him.size), red ? 225 : 150, fire ? 120 : red ? 70 : 175, red ? 45 : 215, 4.5f * s,
-                                        g_set.light * (fire ? rnd(1.6f, 3.f) : 1));
+                                        g_set.light * more * (fire ? rnd(1.6f, 3.f) : 1));
     }
 }
 
@@ -388,6 +495,9 @@ bool mission() {
 
 // One more frame of a trick that runs on its own. FALSE: it has to end here.
 void soft();  // sack.h
+bool g_soft;          // they are high up without a way down: this once the fall does not hurt
+float g_softFrom;
+double g_softUntil;
 
 bool step() {
     frame();
@@ -399,12 +509,44 @@ bool step() {
 // While one lives a trick runs: the log says so, and the trial world knows that he may do more than walk.
 struct Act {
     const char *name, *outer;
-    explicit Act(const char* n) : name(n), outer(g_act) { say("trick: %s", n), g_act = n; }
+    explicit Act(const char* n) : name(n), outer(g_act) { say("trick: %s", n), g_act = n, g_pose = nullptr, g_quick = kQuick; }
     ~Act() {
         say("trick over: %s", name);
-        g_act = outer, g_pose = nullptr, g_quick = 9, him.sink = 0;
+        g_act = outer, g_pose = nullptr, g_quick = kQuick, him.shiver = him.lean = 0;
     }
 };
+
+// A movement out of poses. AT: the second in which he is there; WAY: kEven starts and ends slowly, kFaster ends fast, as a throw
+// does, and kSlower swings out. EACH is asked in every frame, with the seconds gone, and says FALSE when it has to end here. SLOW
+// stretches it all. FALSE when it did not come to its end.
+enum Way { kEven, kFaster, kSlower };
+struct Key {
+    float at;
+    const Pose* pose;
+    Way way = kEven;
+};
+template <class F>
+bool perform(std::initializer_list<Key> keys, float slow, F each) {
+    const Pose first = him.bent;
+    const Pose* from = &first;
+    const double begun = g_now;
+    float since = 0;
+    for (const Key& k : keys) {
+        for (float t; (t = static_cast<float>(g_now - begun) / slow) < k.at;) {
+            const float p = std::clamp((t - since) / (k.at - since), 0.f, 1.f);
+            between(*from, *k.pose, k.way == kFaster ? p * p : k.way == kSlower ? p * (2 - p) : ease(p));
+            g_quick = 0;
+            if (!each(t) || !step()) return g_quick = kQuick, false;
+        }
+        from = k.pose, since = k.at;
+    }
+    return g_pose = from, g_quick = kQuick, true;
+}
+bool perform(std::initializer_list<Key> keys, float slow = 1) {
+    return perform(keys, slow, [](float) { return true; });
+}
+// What a throw ends in
+void swingOut() { perform({{.3f, &pose::Follow, kSlower}, {.8f, &pose::Stand}}); }
 
 // The light goes out for a tenth of a second, and CHANGE happens in the dark.
 template <class F>
@@ -444,8 +586,12 @@ bool onScreen(Vector3 p) {
 
 // Would they see him on GROUND right now?
 bool inView(Vector3 ground, float size = 1) {
-    for (const float h : {.4f, 1.5f, 2.4f})
-        if (onScreen(up(ground, h * size)) && clear(me.cam, up(ground, h * size))) return true;
+    const Vector3 across = ahead(heading(me.at, ground) + kPi / 2);
+    for (const float side : {0.f, -.6f, .6f})
+        for (const float h : {.1f, .8f, 1.5f, 2.4f}) {
+            const Vector3 p = vec(ground.x + across.x * side * size, ground.y + across.y * side * size, ground.z + h * size);
+            if (onScreen(p) && clear(me.cam, p)) return true;
+        }
     return false;
 }
 
@@ -570,14 +716,14 @@ void glide(float step, Vector3 goal, float stop) {
     if (him.size == 1) him.inside = (him.inside || !clear(before, after)) && clear(after, before);  // into a wall, and out of it
     him.at.x = after.x, him.at.y = after.y;
     VhRayHit hit{};
-    const float low = him.at.z - (giant ? 9 : 3);
+    const float low = him.at.z - (giant ? 14 : 3), wade = .9f * him.size;
     bool ground = rayDown(him.at.x, him.at.y, him.at.z + (giant ? 2.5f : 1.7f), low, &hit);
     if (ground && hit.entity.valid()) ground = rayDown(him.at.x, him.at.y, hit.pos.z, low, &hit, hit.entity) && !hit.entity.valid();  // the ground under a car or whatever lies there
     float level = goal.z - him.at.z, water;
     const bool climbs = !giant && far_ < 6 && std::fabs(level) > 2.5f;  // they are on a roof, or in a pit
     if (ground && !climbs) level = hit.pos.z - him.at.z;
-    if (giant && waterAt(him.at.x, him.at.y, &water) && him.at.z < water + .5f && (!ground || hit.pos.z < water - 5)) level = water - 5 - him.at.z;  // he wades
-    him.at.z += std::clamp(level, -9 * g_dt, (climbs ? 3.5f : giant ? 4.f : 9.f) * g_dt);
+    if (giant && waterAt(him.at.x, him.at.y, &water) && him.at.z < water + .5f && (!ground || hit.pos.z < water - wade)) level = water - wade - him.at.z;  // he wades
+    him.at.z += std::clamp(level, -9 * g_dt, (climbs ? 3.5f : giant ? 6.f : 9.f) * g_dt);
     place(him.ped, up(him.at, him.root));
     if (!giant) turnTo(to, 7);
     if (him.ghostUntil < g_now + .5 && him.size == 1 && (him.inside || !(ground && std::fabs(hit.pos.z - him.at.z) < .3f && roomAt(him.at)))) him.ghostUntil = g_now + 1;  // not in a wall
@@ -606,16 +752,21 @@ void ghostClip(int gait, float rate) {
 // Every frame: on at WANT m/s, 0 to stand. The game walks him as it walks anyone, round the houses and up the stairs. Where it
 // does not, he goes as the ghost he is.
 void stride(float want, float least, bool low = false) {
+    if (him.behind) halt(), haunt(4);  // back from their trail: the game may not have him yet
     if (low && want > 0) {  // on all fours: no clip knows that, so the script does it all
         if (!him.low) halt(), him.low = him.ghost = true;
         him.pace += std::clamp(want - him.pace, -12 * g_dt, 9 * g_dt);
         glide(him.pace * g_dt, up(me.at, -1), 1);
-        him.paws += him.pace * g_dt / mix(.33f, .80f, std::min(1.f, him.pace / 10));
-        between(kCrawlA, kCrawlB, .5f + .5f * std::sin(him.paws));
-        g_quick = 20, him.sink = .58f, him.was = him.at;
+        const bool runs = him.pace > 4;
+        const Pose* const way = runs ? pose::Gallop : pose::Pad;  // twelve poses, and the metres they take
+        him.paws = std::fmod(him.paws + him.pace * g_dt / (runs ? 3.86f : 1.8f), 1.f);
+        const float at = him.paws * 12, t = static_cast<float>(g_now - him.given) / .35f;
+        const int i = static_cast<int>(at) % 12;
+        between(way[i], way[(i + 1) % 12], at - std::floor(at));
+        g_quick = t < 1 ? 11 / (1 - t) : 0, him.was = him.at;
         return;
     }
-    if (him.low) halt(), g_quick = 9, him.sink = 0;
+    if (him.low) halt(), g_pose = nullptr, g_quick = kQuick;
     him.pace = want > 0 ? him.pace + std::clamp(want - him.pace, -12 * g_dt, 6 * g_dt) : 0;
     float rate;
     const int gait = gaitFor(&rate);
@@ -660,6 +811,37 @@ void stride(float want, float least, bool low = false) {
         haunt(++g_fails < 3 ? 6 : 600);
     } else g_fails = 0, g_trim[gait] = std::clamp(g_trim[gait] / std::sqrt(part), .6f, 2.f);
     him.walked = him.asked = him.time = 0;
+}
+
+// Far off nothing of the world is loaded that could carry him. There he goes the way they went, a ghost over the ground that was
+// under them, and is as much there as anywhere else.
+void travel(float speed) {
+    if (!him.behind) {
+        halt(), g_pose = nullptr, him.behind = him.ghost = true;
+        const auto next = std::min_element(g_trail.begin(), g_trail.end(), [](Vector3 a, Vector3 b) { return flat(a, him.at) < flat(b, him.at); });
+        g_trail.erase(g_trail.begin(), next);
+    }
+    him.pace += std::clamp(speed - him.pace, -300 * g_dt, 8 * g_dt);  // in sight at once no faster than he can run
+    float rate, left = him.pace * g_dt, yaw = him.yaw;
+    const int gait = gaitFor(&rate);
+    if (gait && (gait != him.gait || std::fabs(rate - him.rate) > .35f) && (!him.gait || g_now > him.given + .3)) ghostClip(gait, rate), him.behind = true;
+    while (left > 0 && !g_trail.empty()) {
+        const Vector3 to = g_trail.front();
+        const float d = dist(him.at, to);
+        if (d > .5f) yaw = heading(him.at, to);
+        if (d > left) him.at = vec(mix(him.at.x, to.x, left / d), mix(him.at.y, to.y, left / d), mix(him.at.z, to.z, left / d));
+        else him.at = to, g_trail.pop_front();
+        left -= d;
+    }
+    if (Vector3 g; floorAt(him.at.x, him.at.y, him.at.z, &g, 2.5f, 5)) him.at.z += std::clamp(g.z - him.at.z, -12 * g_dt, 12 * g_dt);
+    him.was = him.firm = him.at, place(him.ped, up(him.at, him.root)), turnTo(yaw, 5);
+}
+
+// Every frame of a hunt: nearer to them at WANT m/s, by whichever way there is. In sight he runs no faster than he can.
+void come(float want, float least, bool low = false) {
+    if (want > 0 && him.dist > (him.behind ? 110 : 140)) return travel(him.seen && him.dist < 500 ? 14.f : std::max(want, std::clamp(him.dist / 22, 7.f, 75.f)));
+    if (g_trail.size() > 40) g_trail.erase(g_trail.begin(), g_trail.end() - 40);
+    stride(want, least, low);
 }
 
 // He goes to GOAL at SPEED, as a trick of its own. FALSE when he does not get there, or it has to end here.

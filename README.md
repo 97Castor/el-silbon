@@ -8,13 +8,16 @@ hat and carries a sack of bones. You hear him long before you see him. A story m
 
 **The quieter he whistles, the closer he is.**
 
-> This is a trial version. It works in a small test world of its own, but it has not been proven in the game yet: save into a
-> separate slot first.
+> This is a trial version. 0.12.0 mends what was wrong in the game: the sizes of the mini and the giant, his poses, and that he
+> was black from afar. It works in a small test world of its own, but it has not been proven in the game yet: save into a separate
+> slot first.
 
 ## How he hunts
 
 - He comes every night from 21:00 to 04:00, in the city and in the swamp, whether you are alone or not.
 - He walks. Straight at you, always a little faster than you go, and where there is no way for him he comes through the wall.
+- You cannot lose him. However far you go, he comes after you. The screen always says how many metres away he is, and a red mark
+  on the map goes with him.
 - His whistle is the one of the legend: do re mi fa, higher and higher, then down to one long, trembling note. It is deep
   for Jason and thin for Lucia. Loud and close means that he is far. It never comes from where he stands, but the bones in
   his sack do.
@@ -42,9 +45,9 @@ bicycle with a bell, or in a golf cart at twenty kilometres an hour.
 drops the sack and has to gather the bones. Set him on fire, and he runs on, burning. He catches a grenade and throws it back.
 The police shoot at him, so he throws their car. With five stars he comes to see that too.
 
-**The small and the big one.** The mini Silbón is as high as your knee and kicks your ankles. He cannot catch you, and he can
-be shot dead. The giant steps over houses. He can catch you, but he turns slowly and cannot reach you in a house. He dies too,
-after about two hundred and fifty bullets.
+**The small and the big one.** Both have a figure of their own. The mini Silbón is 67 centimetres tall and kicks your ankles. He
+cannot catch you, and three bullets are enough for him. The giant is 25 metres tall and steps over houses. He stoops and takes you
+in his hand, but he turns slowly and cannot reach you in a house. He dies too, after about two hundred and fifty bullets.
 
 **And.** He poses when you open the phone's camera with him in front of you. He opens an umbrella in the rain, whispers in
 Spanish behind you, wears a Santa hat at Christmas and a pumpkin at Halloween, and sunbathes on the beach by day, where he
@@ -104,9 +107,11 @@ Made for build 1.0.2.1 of the game.
 - `tools/sounds.py` makes all of his sounds (Python with NumPy and SciPy, and ffmpeg). `tools/figure.py` made `figure.bin` and the two pictures next to it from the
   Blender model, which is not in this repository, and `tools/costumes.py` put the hats on it.
 
+`hunt/src/poses.h` is worked out by a script on the bones of his figure, which are the game's, so it is not in here.
+
 `hunt/test/` is a small world with streets, houses, cars, police, a helicopter and a dog, where the finished plugin hunts a
 make-believe player without the game. `python hunt/test/nights.py <folder> 5` runs five nights of each of its 42 scenes and
-looks at every frame of them: every trick has its turn, he must never appear, jump or vanish in plain view, never hang in the
+looks at every frame of them: every trick has its turn, he must never appear, jump or vanish in plain view, never just go, never hang in the
 air, what he throws must come down again, and the player must always get everything back.
 
 ## Licence

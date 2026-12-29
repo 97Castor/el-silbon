@@ -7,12 +7,13 @@ namespace {
 
 enum class Mode { Away, Wait, Hunt } g_mode = Mode::Away;  // Wait: not here, he comes at g_next
 double g_next, g_until;     // g_until: when he has had enough of it, if he is not near
+double g_idle;              // then he stands about, until; after that he comes another way
 double g_whistleAt, g_bonesAt, g_breathAt;
 float g_whistleFrom, g_whistleLoud, g_bonesLoud;  // the heading it seems to come from
 double g_hurtFrom, g_hurt;  // shot at, and wounded until; 0 when he is not
 double g_burst, g_tired;    // he runs at them until; he has to walk until
 double g_rest;              // he stands and watches where the car went, until
-int g_tries, g_lost, g_tosses;  // looks for a place; how often tonight they got away; cars he threw since he is here
+int g_tries, g_lost, g_tosses;  // looks for a place; how often tonight they drove away from him; cars he threw since he is here
 double g_tonight;           // when he sets out this night, 0 by day
 bool g_held;                // the player is held still in the sack
 int g_visits;               // times he came tonight
@@ -25,6 +26,8 @@ float g_dice;               // what he does with a car this time
 enum Kind { kAnyone, kUsual, kSmall, kTall, kCyclist, kGolfer, kDriver, kPassenger, kRoofs, kThrower, kJuggler, kBowler, kBather };
 Kind g_want = kAnyone;      // what the menu called for
 Kind g_kind = kAnyone;      // how he comes this time
+
+std::atomic<bool> g_menuOpen;  // menu.h
 
 bool isNight() {
     const int h = CLOCK::GET_CLOCK_HOURS();
@@ -97,7 +100,7 @@ void whistle(float away) {
     g_whistleLoud = kFar[step].loud * (me.indoors ? .7f : 1.f);
     both(kWhistleL, name, g_whistleFrom, g_whistleLoud);
     if (step >= 2 && him.shown) both(kBonesL, "beat_" + take, heading(me.at, him.at), g_bonesLoud = mix(.8f, .3f, away / kFar[1].over));
-    g_whistleAt = g_now + rnd(18, 27);
+    g_whistleAt = g_now + (away > 250 ? rnd(40, 70) : rnd(18, 27));
     if (hinted || !him.shown) return;
     hinted = true;
     tell(tr("The quieter his whistle, the closer he is, and it never comes from where he stands. The bones do. A bullet slows him down, but then he comes back faster.",
@@ -129,24 +132,16 @@ void pant(bool on) {
     turn(kRushL, from, loud, on ? .05f : .4f);
 }
 
-// He is not here any more, and comes again in SECONDS
+// It is day, and nobody called him: the mini and the giant go too
+bool morning() { return !isNight() && !g_summoned && (!g_five || g_now > g_fiveUntil + 120); }
+
+// He is not here, and comes in SECONDS
 void wait(double seconds) {
     if (him.shown) say("he was in sight for %.1f s; the game's gaits x%.2f x%.2f x%.2f", him.sight, g_trim[1], g_trim[2], g_trim[3]);
     hide();
     g_mode = Mode::Wait, g_next = g_now + seconds, g_tries = g_tosses = 0, g_hurry = false, g_kind = kAnyone;
-    g_hurt = g_rage = g_burst = g_tired = g_rest = 0, g_whistleLoud = 0, g_life = -1;
-    if (him.ped.valid()) him.bare = him.light = false, grow(1), dress();
-}
-
-// They got away from him
-void lose() {
-    const bool again = me.car.valid() && ++g_lost % 3;
-    say("he lost them, %.0f m away", him.dist);
-    if (glimpsed()) vanish();  // a bit of him is in sight still
-    wait(again ? rnd(14, 30) * mix(1.2f, .7f, late()) : relief());
-    quiet(.6f, false);
-    say("peace for %.0f s", g_next - g_now);
-    if (g_summoned && !isNight()) leave();
+    g_hurt = g_rage = g_burst = g_tired = g_rest = g_idle = 0, g_whistleLoud = 0, g_life = -1;
+    if (him.ped.valid()) him.bare = him.light = false, grow(him.body), dress();
 }
 
 void begin(bool summoned) {
@@ -207,7 +202,7 @@ bool dogNear() {
 
 // He is there from now on.
 void arrive(const char* how) {
-    g_mode = Mode::Hunt, g_until = g_now + mix(90, 180, late());
+    g_mode = Mode::Hunt, g_until = g_now + mix(90, 180, late()), g_idle = 0;
     g_whistleAt = g_now + .1, g_bonesAt = g_breathAt = g_now + 4;
     g_hurlAt = g_now + (me.at.z - him.at.z > 4 ? 3 : rnd(6, 16)), g_dice = rnd(0, 1);
     say("he is here: %.0f m away at %.0f %.0f %.0f%s", him.dist, him.at.x, him.at.y, him.at.z, how);

@@ -15,11 +15,15 @@ use crate::rpf::{Archive, Entry, Source, COL_TEXTURES};
 use crate::write::{self, Change, Edits};
 use crate::{model, picture, pso, skeleton, store};
 use anyhow::{ensure, Context, Result};
+use rayon::prelude::*;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
 pub const PED: &str = "el_silbon";
+/// He comes in three sizes, each a ped of its own: the game scales nobody's bones that far. His name, his skeleton's (as long
+/// as BONES), and how many times himself he is. hunt/src/him.h knows the same three.
+const BODIES: [(&str, &str, f64); 3] = [(PED, "el_silbon_body_frame1", 1.0), ("el_silbon_giant", "el_silbon_giant_frame", 10.0), ("el_silbon_mini", "el_silbon_mini_frame1", 0.27)];
 pub const COMMON: &str = "common.rpf";
 pub const STORE: &str = "data/ttdb/ui/platform.ttpf";
 pub const EXE: &str = "game_scarlett_master.exe";
@@ -29,13 +33,13 @@ const LIKE: &str = "cs_lance_the_dancer";
 const CLOTHES: &str = "cs_ricardo_diaz";
 const PIECE: &str = "cs_ricky_diaz_legacypedcs_mr1_000_fullbody_ws00_full";
 const PIECES: &str = "packs/base/models/metapeds_cutscene_m_r";
-/// The skeleton his is written over. The new name has to be as long.
+/// The skeleton his are written over.
 const BONES: &str = "ambient_malebodyalien";
-const OWN_BONES: &str = "el_silbon_body_frame1";
 /// The two pictures whose form ours take, and the store they are in.
 const COLOUR: u64 = 0x120d_713e_5b4b_c26b;
 const NORMAL: u64 = 0xf912_ffb0_fec5_ccd3;
 const PICTURES: &str = "data/ttdb/peds/ttdb_peds_3_3.ttpf";
+/// The files of a piece, for the middle, near and far, and which of the figure's levels of detail go in each.
 const LEVELS: [&str; 3] = ["", "+hi", "+lo"];
 
 /// What of him is not the game's: the figure and its two pictures.
@@ -121,17 +125,18 @@ impl Game {
     }
 }
 
-/// The game's part `d` with a mesh in one geometry of each of its levels, and nothing in the others. The first of
-/// `meshes` goes in the first level, the last one in all that are left. After vicerpf's src/ydd.rs.
-fn fill(d: &[u8], virt: usize, meshes: &[Mesh]) -> Result<(Vec<u8>, u64)> {
-    let mesh = &meshes[0];
+/// The game's part `d` with `mesh` in one geometry of each of its levels, and nothing in the others: he is as fine from
+/// afar as from close by. After vicerpf's src/ydd.rs.
+fn fill(d: &[u8], virt: usize, mesh: &Mesh) -> Result<(Vec<u8>, u64)> {
     let bone = mesh.bones[0].first().context("a vertex follows no bone")?.0;
     let (mut parts, mut levels) = (Vec::new(), BTreeSet::new());
     for p in pedwrite::places(d, virt)? {
-        let m = if levels.insert(p.level) { meshes[(levels.len() - 1).min(meshes.len() - 1)].clone() } else { pedwrite::blank(bone, mesh.shape.vertices[0].position) };
+        let m = if levels.insert(p.level) { mesh.clone() } else { pedwrite::blank(bone, mesh.shape.vertices[0].position) };
         parts.push((p, m));
     }
-    let (blocks, virt) = pedwrite::write(d, virt, &parts)?;
+    let (mut blocks, virt) = pedwrite::write(d, virt, &parts)?;
+    let at = model::locate(&blocks, virt)?.first().context("the body has no drawable")?.0 + 0x70;
+    lists::put(&mut blocks, at, &[9998f32; 4].map(f32::to_le_bytes).concat()); // his first level is for ever
     // what the game would read has to be what was meant
     let read = model::drawables(&blocks, virt)?;
     let first = read.first().and_then(|d| d.geometries.first()).context("the body does not read back")?;
@@ -162,18 +167,22 @@ pub fn build(game: &Path, common: Vec<u8>, ui: &[u8], parts: &Parts, say: &dyn F
     let g = Game::open(game)?;
     let exe = &g.exe;
     say("the game's archives are open");
-    let names = Names { piece: format!("{PED}_body_full"), picture: format!("{PED}_colour") };
-    let (colour, bumps) = (name64(&names.picture), name64(&format!("{PED}_normal")));
+    let names = BODIES.map(|(ped, ..)| Names { piece: format!("{ped}_body_full"), picture: format!("{PED}_colour") });
+    let (colour, bumps) = (name64(&names[0].picture), name64(&format!("{PED}_normal")));
 
     // who he is: the record of another man, with a skeleton of his own
-    let people = g.stock("packs/base/data/metapeds.zmt")?;
-    ensure!(lists::record(&people, PED)?.is_none(), "the game already has {PED}");
-    let mut record = lists::renamed(lists::record(&people, LIKE)?.with_context(|| format!("the game has no {LIKE}"))?, LIKE, PED)?;
-    lists::put(&mut record, 0x10, &name64(OWN_BONES).to_le_bytes());
-    let people = lists::listed(&people, &record, true)?;
+    let stock = g.stock("packs/base/data/metapeds.zmt")?;
+    let like = lists::record(&stock, LIKE)?.with_context(|| format!("the game has no {LIKE}"))?;
+    let mut people = stock.clone();
+    for (i, (ped, bones, _)) in BODIES.into_iter().enumerate() {
+        ensure!(lists::record(&stock, ped)?.is_none(), "the game already has {ped}");
+        let mut record = lists::renamed(like, LIKE, ped)?;
+        lists::put(&mut record, 0x10, &name64(bones).to_le_bytes());
+        people = lists::listed(&people, &record, i == 0)?;
+    }
 
     // what he wears
-    let outfits = g.stock("packs/base/data/kitped_definitions.zmt")?;
+    let mut outfits = g.stock("packs/base/data/kitped_definitions.zmt")?;
     let rows = Outfits::of(&outfits)?.rows(&outfits, joaat(CLOTHES))?.with_context(|| format!("{CLOTHES} has no outfits"))?.to_vec();
     let kits = g.inner("packs/base/data/character_kits_streamed.rpf")?;
     let kit = g.change(&kits, &format!("{CLOTHES}.zkit"))?;
@@ -181,39 +190,45 @@ pub fn build(game: &Path, common: Vec<u8>, ui: &[u8], parts: &Parts, say: &dyn F
     let worn = Kits::of(&xml)?;
     ensure!(worn.pieces == [name64(PIECE)] && !worn.normals.is_empty() && !worn.masks.is_empty(), "{CLOTHES} does not wear what is expected");
     let look = Some([bumps, lists::FLAT_MASK]);
-    let (own, keys) = lists::own_kits(&kit.bytes, &worn, PED, &names, look)?;
-    ensure!(lists::kits_xml(&xml, &kit.bytes, &own, &worn, PED, &names, look)?, "the kits did not come out as they should");
-    let outfits = lists::dressed(&outfits, joaat(PED), &lists::own_rows(&rows, &keys, CLOTHES)?)?;
-    let outfit = g.archive(&kits, "els_outfit.rpf", vec![Change { name: name64(PED), hash32: Some(joaat(PED)), bytes: own, ..kit }], &format!("{CLOTHES}.zkit"))?;
+    let mut own = Vec::new();
+    for ((ped, ..), names) in BODIES.into_iter().zip(&names) {
+        let (bytes, keys) = lists::own_kits(&kit.bytes, &worn, ped, names, look)?;
+        ensure!(lists::kits_xml(&xml, &kit.bytes, &bytes, &worn, ped, names, look)?, "the kits did not come out as they should");
+        outfits = lists::dressed(&outfits, joaat(ped), &lists::own_rows(&rows, &keys, CLOTHES)?)?;
+        own.push(Change { name: name64(ped), hash32: Some(joaat(ped)), bytes, ..kit });
+    }
+    let outfit = g.archive(&kits, "els_outfit.rpf", own, &format!("{CLOTHES}.zkit"))?;
     say("his record and clothes are made");
 
-    // his skeleton
+    // his skeletons
     let fragments = g.inner("packs/base/models/metaped_fragments.rpf")?;
     let file = format!("{BONES}.zft");
     let body = g.change(&fragments, &file)?;
     let virt = body.virt.context("the game's skeleton is not as expected")? as usize;
     let have: BTreeSet<String> = skeleton::bones(&body.bytes, virt)?.into_iter().map(|b| b.0).collect();
-    let bytes = skeleton::own(&body.bytes, virt, BONES, OWN_BONES, &figure.places())?;
-    let bones = g.archive(&fragments, "els_body.rpf", vec![g.named(&format!("{OWN_BONES}.zft"), bytes, body.virt)], &file)?;
-    say("his skeleton is made");
+    let bones = BODIES.iter().map(|(_, bones, size)| Ok(g.named(&format!("{bones}.zft"), skeleton::own(&body.bytes, virt, BONES, bones, &figure.places(*size))?, body.virt))).collect::<Result<_>>()?;
+    let bones = g.archive(&fragments, "els_body.rpf", bones, &file)?;
+    say("his skeletons are made");
 
-    // his body, in the three files for near, middle and far
-    let [close, middle, less, far] = <[Mesh; 4]>::try_from(figure.meshes(|b| have.contains(b))?).ok().context("figure.bin is not as expected")?;
+    // his bodies, each in the three files for near, middle and far
     let models = g.inner(&format!("{PIECES}.rpf"))?;
-    let files = [vec![middle, less], vec![close], vec![far]].iter().zip(LEVELS).map(|(meshes, l)| {
-        let file = format!("{PIECE}{l}.zdd");
-        let old = g.change(&models, &file)?;
-        let (bytes, virt) = fill(&old.bytes, old.virt.with_context(|| format!("{file} is not as expected"))? as usize, meshes).with_context(|| file.clone())?;
-        let (bytes, _) = lists::own_piece(&bytes, PIECE, &names.piece, &worn.colours, colour).with_context(|| file)?;
-        Ok(g.named(&format!("{}{l}.zdd", names.piece), bytes, Some(virt)))
+    let old = LEVELS.iter().map(|l| g.change(&models, &format!("{PIECE}{l}.zdd"))).collect::<Result<Vec<_>>>()?;
+    let meshes = BODIES.iter().map(|b| figure.meshes(b.2, |b| have.contains(b))).collect::<Result<Vec<_>>>()?;
+    let files: Vec<_> = (0..BODIES.len() * LEVELS.len()).map(|i| (i / LEVELS.len(), i % LEVELS.len())).collect();
+    let files = files.into_par_iter().map(|(body, l)| {
+        let file = format!("{PIECE}{}.zdd", LEVELS[l]);
+        let virt = old[l].virt.with_context(|| format!("{file} is not as expected"))? as usize;
+        let (bytes, virt) = fill(&old[l].bytes, virt, &meshes[body][0]).with_context(|| file.clone())?;
+        let (bytes, _) = lists::own_piece(&bytes, PIECE, &names[body].piece, &worn.colours, colour).with_context(|| file)?;
+        Ok(g.named(&format!("{}{}.zdd", names[body].piece, LEVELS[l]), bytes, Some(virt)))
     }).collect::<Result<Vec<_>>>()?;
     let bodies = g.archive(&models, "els_model.rpf", files, &format!("{PIECE}.zdd"))?;
-    say("his body is made");
+    say("his bodies are made");
 
-    // the lists that name his body and pictures
+    // the lists that name his bodies and pictures
     let level = |n: &str| LEVELS.map(|l| name64(&format!("{n}{l}")).to_le_bytes().to_vec());
-    let pieces = lists::one_asset(&g.stock(&format!("{PIECES}.zmt"))?, 0, name64(PIECE), name64(&names.piece), |row| {
-        let (new, times) = lists::swapped(row, &level(PIECE).into_iter().zip(level(&names.piece)).collect::<Vec<_>>());
+    let pieces = lists::own_assets(&g.stock(&format!("{PIECES}.zmt"))?, 0, name64(PIECE), &names.each_ref().map(|n| name64(&n.piece)), |row, i| {
+        let (new, times) = lists::swapped(row, &level(PIECE).into_iter().zip(level(&names[i].piece)).collect::<Vec<_>>());
         ensure!(times == [2, 1, 1], "the row of {PIECE} is not as expected");
         row.copy_from_slice(&new);
         Ok(())
@@ -221,7 +236,7 @@ pub fn build(game: &Path, common: Vec<u8>, ui: &[u8], parts: &Parts, say: &dyn F
     let (painted, bumped) = (picture::read_png(&parts.colour)?, picture::read_png(&parts.normal)?);
     let stock = g.stock("packs/base/models/metaped_textures_g.zmt")?;
     let [r, gr, b] = picture::average(&painted);
-    let mut pictures = lists::one_asset(&stock, 1, COLOUR, colour, |row| {
+    let mut pictures = lists::own_assets(&stock, 1, COLOUR, &[colour], |row, _| {
         let (new, times) = lists::swapped(row, &[(COLOUR.to_le_bytes().to_vec(), colour.to_le_bytes().to_vec())]);
         ensure!(times == [2], "the row of the game's own picture is not as expected");
         row.copy_from_slice(&new);
@@ -276,7 +291,8 @@ mod tests {
     use super::*;
 
     /// All of `build`, in a game made here. With ELSILBON_KEEP naming a folder, game and result stay there to be looked at
-    /// with other tools; ELSILBON_SIDE is the size of the pictures (the game's are 2048).
+    /// with other tools; ELSILBON_SIDE is the size of the pictures (the game's are 2048). ELSILBON_PARTS names the folder
+    /// with the real figure (package/ElSilbon), which then goes in, on the bones of ELSILBON_BONES.
     #[test]
     fn a_small_game_gets_him() {
         let keep = std::env::var_os("ELSILBON_KEEP").map(std::path::PathBuf::from);
@@ -284,27 +300,51 @@ mod tests {
         let dir = keep.clone().unwrap_or_else(|| minigame::folder("build"));
         minigame::write(&dir, side);
         let read = |f: &str| std::fs::read(dir.join(f)).unwrap();
+        let parts = || std::env::var_os("ELSILBON_PARTS").map(std::path::PathBuf::from).map_or_else(|| minigame::parts(2 * side as usize), |p| {
+            let [figure, colour, normal] = ["figure.bin", "colour.png", "normal.png"].map(|f| std::fs::read(p.join(f)).unwrap());
+            Parts { figure, colour, normal }
+        });
         let begun = std::time::Instant::now();
         let say = |t: &str| println!("{:.2} s  {t}", begun.elapsed().as_secs_f32());
         // our pictures are twice the size of the game's: they are made smaller
-        let (common, ui) = build(&dir, read(COMMON), &read(STORE), &minigame::parts(2 * side as usize), &say).unwrap();
+        let (common, ui) = build(&dir, read(COMMON), &read(STORE), &parts(), &say).unwrap();
 
         let exe = Exe::load(&dir.join(EXE)).unwrap();
         let g = Game { packs: vec![in_memory(&exe, common.clone(), COMMON).unwrap()], exe };
         let text = String::from_utf8(g.stock("changesets/ccs_core_metaped_nonrpf.meta").unwrap()).unwrap();
         assert!(!text.contains("packs/base/data/kitped_definitions") && text.contains("<filename>common:/data/els/els_kitped</filename>\r\n"));
-        for (inner, file) in [("els_body", format!("{OWN_BONES}.zft")), ("els_model", format!("{PED}_body_full+lo.zdd")), ("els_outfit", format!("{PED}.zkit"))] {
-            let a = g.inner(&format!("data/els/{inner}.rpf")).unwrap();
-            assert!(g.find(&a, &file).is_some(), "{file}");
+        // each of the three is there with all that is his, and as large as he should be
+        let people = g.stock("data/els/els_metapeds.zmt").unwrap();
+        let outfits = g.stock("data/els/els_kitped.zmt").unwrap();
+        let file = |inner: &str, file: &str| g.change(&g.inner(&format!("data/els/{inner}.rpf")).unwrap(), file).unwrap();
+        let place = |d: &Change, bone: &str| skeleton::bones(&d.bytes, d.virt.unwrap() as usize).unwrap().into_iter().find(|b| b.0 == bone).unwrap().1[2];
+        let head = place(&file("els_body", &format!("{}.zft", BODIES[0].1)), "SKEL_Head");
+        let high: Vec<f64> = Figure::read(&parts().figure).unwrap().meshes(1.0, |_| true).unwrap()[0].shape.vertices.iter().map(|v| v.position[2]).collect();
+        let (low, high) = (high.iter().copied().fold(f64::MAX, f64::min), high.iter().copied().fold(f64::MIN, f64::max));
+        for (ped, bones, size) in BODIES {
+            assert_eq!(lists::record(&people, ped).unwrap().unwrap()[0x10..0x18], name64(bones).to_le_bytes());
+            assert!(Outfits::of(&outfits).unwrap().rows(&outfits, joaat(ped)).unwrap().is_some());
+            file("els_outfit", &format!("{ped}.zkit"));
+            let skeleton = file("els_body", &format!("{bones}.zft"));
+            assert!((place(&skeleton, "SKEL_Head") - head * size).abs() < 1e-3 && (place(&skeleton, "SKEL_Pelvis") - place(&file("els_body", &format!("{}.zft", BODIES[0].1)), "SKEL_Pelvis")).abs() < 1e-6);
+            for l in LEVELS {
+                let d = file("els_model", &format!("{ped}_body_full{l}.zdd"));
+                let virt = d.virt.unwrap() as usize;
+                let drawable = model::locate(&d.bytes, virt).unwrap()[0].0;
+                let f = |o: usize| f32::from_le_bytes(d.bytes[drawable + o..drawable + o + 4].try_into().unwrap()) as f64;
+                // its box is his, a metre higher, and the game never goes to a coarser level
+                assert!((f(0x38) - 1.0 - low * size).abs() < 0.02 * size && (f(0x48) - 1.0 - high * size).abs() < 0.02 * size, "{ped}{l}: {} to {}", f(0x38), f(0x48));
+                assert_eq!([f(0x70), f(0x74), f(0x78), f(0x7C)], [9998.0; 4]);
+            }
         }
         assert_eq!(g.stock("data/other.txt").unwrap(), b"something else");
         assert_eq!(store::names(&ui).unwrap().len(), 4);
         // a game that has him already is left alone
-        let again = build(&dir, common.clone(), &ui, &minigame::parts(2 * side as usize), &|_| ()).unwrap_err();
+        let again = build(&dir, common.clone(), &ui, &parts(), &|_| ()).unwrap_err();
         assert!(format!("{again:#}").contains("name is taken"), "{again:#}");
         match keep {
             Some(k) => {
-                let p = minigame::parts(2 * side as usize);
+                let p = parts();
                 [("new_common.rpf", common), ("new_platform.ttpf", ui), ("figure.bin", p.figure), ("colour.png", p.colour), ("normal.png", p.normal)].into_iter().for_each(|(n, b)| std::fs::write(k.join(n), b).unwrap())
             }
             None => std::fs::remove_dir_all(dir).unwrap(),

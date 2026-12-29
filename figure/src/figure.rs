@@ -75,14 +75,14 @@ impl Figure {
         Ok(Figure { bones, levels })
     }
 
-    /// Where the bones of the game's skeleton go, by name.
-    pub fn places(&self) -> HashMap<String, [f64; 3]> {
-        self.bones.iter().filter(|b| !KEPT.contains(&b.name.as_str())).map(|b| (b.name.clone(), b.place)).collect()
+    /// Where the bones of the game's skeleton go, by name, when he is `size` times himself.
+    pub fn places(&self, size: f64) -> HashMap<String, [f64; 3]> {
+        self.bones.iter().filter(|b| !KEPT.contains(&b.name.as_str())).map(|b| (b.name.clone(), b.place.map(|x| x * size))).collect()
     }
 
-    /// The figure at each level of detail, on the bones `have` names. What follows another one goes to the nearest
-    /// above it that is there.
-    pub fn meshes(&self, have: impl Fn(&str) -> bool) -> Result<Vec<Mesh>> {
+    /// The figure at each level of detail and `size` times himself, on the bones `have` names. What follows another one
+    /// goes to the nearest above it that is there.
+    pub fn meshes(&self, size: f64, have: impl Fn(&str) -> bool) -> Result<Vec<Mesh>> {
         self.levels.iter().map(|(vertices, follow, triangles)| {
             let bones = follow.iter().map(|f| {
                 f.iter().map(|&(b, w)| {
@@ -96,7 +96,8 @@ impl Figure {
                     }
                 }).collect()
             }).collect::<Result<_>>()?;
-            Ok(Mesh { shape: carwrite::Mesh { vertices: vertices.clone(), triangles: triangles.clone() }, bones })
+            let vertices = vertices.iter().map(|v| Vertex { position: v.position.map(|x| x * size), ..v.clone() }).collect();
+            Ok(Mesh { shape: carwrite::Mesh { vertices, triangles: triangles.clone() }, bones })
         }).collect()
     }
 }
