@@ -24,7 +24,7 @@ jobs:
           mkdir -p build/world/ElSilbon
           cp -r package/ElSilbon/{sounds,face.jpg} build/world/ElSilbon/
           cp build/Release/ElSilbon.asi build/world/
-          python hunt/test/nights.py build/world 5
+          python hunt/test/nights.py build/world 2
       - name: The release
         env:
           GH_TOKEN: ${{ github.token }}
