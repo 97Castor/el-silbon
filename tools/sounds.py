@@ -1,6 +1,6 @@
 """Makes every sound of the mod out of nothing: no recording is used.
 
-    python sounds.py <out folder>
+    python sounds.py <out folder> [tricks]      (tricks: only those of tricks(), the later half)
 
 El Silbon whistles as the legend of the Llanos has it: do re mi fa, higher and higher, fa tightens, and from there it sinks, sol
 la si, or down to the deep do, to one long note that shakes and dies. Deep and thick (m) it foretells the death of a man, thin
@@ -442,5 +442,194 @@ def main(folder):
     save(folder, "lift", np.tanh(1.3 * fade(x, .01, .3)), .92)
 
 
+# Spanish, whispered: noise through the shape of a mouth. Vowels by their first three resonances, higher than in a voiced
+# word; the rest by where they hiss and how long.
+VOWEL = {"a": (980, 1500, 2700), "e": (620, 2050, 2800), "i": (420, 2500, 3200), "o": (640, 1080, 2650), "u": (450, 900, 2500)}
+SAY = {
+    1: "t e o i g o",                    # te oigo
+    2: "n o . k o R a s",                # no corras
+    3: "d o n d e e s t a s",            # donde estas
+    4: "d a m e . t u s . w e s o s",    # dame tus huesos
+    5: "d e t r a s . d e . t i",        # detras de ti
+}
+
+
+def whisper(r, text):
+    """Frames of 4 ms: how loud, and the spectrum the noise is given."""
+    f = np.fft.rfftfreq(1024, 1 / SR)
+    peak = lambda mid, wide: 1 / (1 + ((f - mid) / wide) ** 2)
+    vowel = lambda F: peak(F[0], 130) + .85 * peak(F[1], 170) + .45 * peak(F[2], 240) + .10 * peak(4100, 700)
+    hiss = lambda mid, wide: np.exp(-.5 * ((f - mid) / wide) ** 2)
+    quiet_ = np.zeros(len(f))
+    marks = []  # (seconds, spectrum), and between them it glides
+    sounds = text.split()
+    at = 0.0
+    last = VOWEL["e"]
+    for i, c in enumerate(sounds):
+        after = next((VOWEL[x if x != "w" else "u"] for x in sounds[i:] if x in "aeiouw"), last)
+        end = i == len(sounds) - 1
+        if c in VOWEL:
+            long = r.uniform(.15, .19) * (1.8 if end or sounds[i + 1:] == ["s"] else 1)
+            marks += [(at + .025, vowel(VOWEL[c])), (at + long - .02, vowel(VOWEL[c]) * (.35 if end else .9))]
+            last = VOWEL[c]
+        elif c == ".":
+            long = .07
+            marks += [(at + .02, quiet_), (at + .05, quiet_)]
+        elif c in "tk":
+            long = .105
+            marks += [(at + .012, quiet_), (at + .062, quiet_), (at + .068, 1.5 * (hiss(4600, 1500) if c == "t" else hiss(1700, 600) + .3 * hiss(3600, 900))), (at + .09, .5 * vowel(after))]
+        elif c == "s":
+            long = .13 if not end else .30
+            marks += [(at + .03, .9 * hiss(6400, 1500)), (at + long - (.03 if not end else .2), .85 * hiss(6400, 1500))]
+        elif c in "dg":
+            long = .075
+            marks += [(at + .035, .30 * vowel((400, 1750, 2700) if c == "d" else (420, 1500, 2100)))]
+        elif c in "nm":
+            long = .085
+            marks += [(at + .02, .22 * vowel((330, 1500 if c == "n" else 1050, 2500))), (at + .065, .22 * vowel((330, 1500 if c == "n" else 1050, 2500)))]
+        elif c == "w":
+            long = .07
+            marks += [(at + .03, .5 * vowel(VOWEL["u"]))]
+        elif c == "r":
+            long = .05
+            marks += [(at + .012, .12 * vowel((480, 1500, 2300))), (at + .035, .5 * vowel(after))]
+        else:  # rr
+            long = .16
+            for k in range(3):
+                marks += [(at + .015 + .05 * k, .08 * vowel((480, 1400, 2200))), (at + .040 + .05 * k, .7 * vowel((520, 1450, 2300)))]
+        at += long
+    marks = [(0.0, quiet_)] + [(t + .06, m) for t, m in marks] + [(at + .16, quiet_)]
+    times, shapes = np.array([m[0] for m in marks]), np.array([m[1] for m in marks])
+    frames = int((at + .2) * SR / 128)
+    where_ = np.clip(np.interp(np.arange(frames) * 128 / SR, times, np.arange(len(times))), 0, len(times) - 1.001)
+    k = where_.astype(int)
+    shape = shapes[k] + (shapes[k + 1] - shapes[k]) * (where_ - k)[:, None]
+    shape = gaussian_filter1d(shape, 1.1, axis=0)
+    noise, win, out = r.standard_normal((frames + 8) * 128 + 1024), np.hanning(1024), np.zeros((frames + 8) * 128 + 1024)
+    for i in range(frames):
+        out[i * 128:i * 128 + 1024] += np.fft.irfft(np.fft.rfft(noise[i * 128:i * 128 + 1024] * win) * shape[i]) * win
+    return out * (1 + .12 * slow(r, len(out), 9))
+
+
+def ring(r, partials, seconds, spread=.05):
+    """A struck thing: PARTIALS [(Hz, loudness, how long)]."""
+    t = np.arange(n_of(seconds)) / SR
+    return sum(g * np.sin(2 * np.pi * hz * r.uniform(1 - spread, 1 + spread) * t + r.uniform(0, 6)) * np.exp(-t / d) for hz, g, d in partials)
+
+
+def tear(r, seconds, hz, lo=900, hi=7500):
+    n = n_of(seconds)
+    turns = np.cumsum(np.linspace(hz, hz * 1.5, n) * (1 + .35 * slow(r, n, 40))) / SR
+    return fade(band(r.standard_normal(n), lo, hi) * (.25 + np.exp(-7 * (turns % 1))) * np.linspace(.6, 1, n), .002, .03)
+
+
+def gale(r, seconds, mid, wide=.5):
+    n = n_of(seconds)
+    t = np.linspace(0, 1, n)
+    out = np.zeros(n)
+    for lo, hi, shift, g in ((1300, 3600, .75, .5), (500, 1300, 1.0, .9), (150, 500, 1.35, 1.1)):
+        x = band(r.standard_normal(n), lo, hi)
+        out += g * x / x.std() * np.exp(-.5 * (np.log(t + 1e-4) - np.log(mid * shift)) ** 2 / wide ** 2)
+    return fade(out, .01, .05)
+
+
+def tricks(folder):
+    os.makedirs(folder, exist_ok=True)
+    dull = ((330, 160, 1.0), (640, 220, .7), (1150, 400, .28), (2500, 900, .10))
+    size = lambda x: x / np.abs(x).max()
+    r = np.random.default_rng(200)
+    mix_ = lambda seconds, *parts: sum_(n_of(seconds), parts)
+
+    def sum_(n, parts):
+        out = np.zeros(n)
+        for at, gain, x in parts:
+            put(out, size(x), at, gain)
+        return out
+
+    for i, text in SAY.items():
+        x = whisper(np.random.default_rng(300 + i), text)
+        x = np.concatenate([size(breathe(r, .35, 500, 2600, False)) * .16, size(x)])
+        save_ears(folder, f"es_{i}", in_place(x, r, .97, .8, .9, .25), .75)
+    for i in range(1, 5):  # the same bones over your head: an outer ear lets more through at 8 kHz from up there, and less below
+        b = np.random.default_rng(70 + i)
+        x = rattle(b, 0.9, [(0.02, 2, .8), (0.02 + b.uniform(.10, .18), 3, 1), (b.uniform(.3, .42), 2, .5)][: 2 + i % 2], .9, .35).sum(1)
+        save_ears(folder, f"up_bones_{i}", in_place(.45 * x + 2.2 * band(x, 6800, 9600), b, .9, .8, 1.3, .4), .6)
+
+    n = n_of(1.9)
+    strain = throat(r, 1.9, (58, 74, 86, 72, 50), dull, 1.0) * np.interp(np.linspace(0, 1, n), (0, .1, .6, 1), (0, .8, 1, 0)) * (1 + .3 * np.sin(np.arange(n) / SR * 2 * np.pi * 11))
+    save(folder, "groan", in_place(np.tanh(1.6 * size(strain)), r, .9, 1.2, .8, .4), .85)
+    save(folder, "thud", mix_(.8, (0, 1, thud(50, .5)), (0, .6, thud(88, .22)), (0, .35, cloth(r, .25, 200, 2600)), (.02, .3, rattle(r, .5, [(0, 4, 1)], .7).sum(1))), .9)
+    n = n_of(1.6)
+    roar = throat(r, 1.6, (30, 38, 33, 26), ((170, 110, 1.0), (430, 200, .6), (900, 400, .3)), 1.0)
+    save(folder, "gator", np.tanh(1.8 * size(size(roar) + .28 * size(band(r.standard_normal(n), 1200, 7000)) * np.linspace(1, .2, n)) * np.sin(np.linspace(0, np.pi, n)) ** .5), .85)
+    save(folder, "swish", gale(r, 1.0, .3), .7)
+    metal = ((180, 1, .09), (330, .8, .08), (610, .6, .07), (1130, .5, .05), (2050, .35, .04), (3700, .2, .03))
+    save(folder, "rip", mix_(1.1, (0, 1, tear(r, .6, 70, 500, 6000)), *[(r.uniform(0, .5), r.uniform(.3, .8), ring(r, metal, .4, .2)) for _ in range(9)], (.52, 1, ring(r, metal, .5))), .85)
+    for i in (1, 2):
+        save(folder, f"tear_{i}", tear(r, r.uniform(.16, .21), 150 + 25 * i), .7)
+    save(folder, "tear_3", mix_(1.4, (0, 1, tear(r, .8, 120)), (.7, .8, thud(60, .4)), (.7, .5, cloth(r, .5))), .85)
+    save(folder, "clack", rattle(r, .4, [(0, 2, .8), (.09, 2, .6)], .9, .3).sum(1), .6)
+    save(folder, "dust", fade(band(r.standard_normal(n_of(.24)), 1600, 7000) * np.sin(np.linspace(0, np.pi, n_of(.24))) ** 1.5, .01, .05), .45)
+    save(folder, "umbrella", mix_(.9, (0, .5, bone(r, .4, 1.3)), (.10, 1, fade(band(r.standard_normal(n_of(.30)), 140, 1100) * np.exp(-np.linspace(0, 6, n_of(.30))), .012, .05)), (.13, .6, thud(95, .2)), (.24, .3, cloth(r, .5, 400, 3000))), .75)
+
+    def syllables(hz, many, long, gap, formants, rough):
+        parts = []
+        for k in range(many):
+            m = n_of(long)
+            v = throat(r, long, (hz * (1 - .05 * k) * 1.08, hz * (1 - .05 * k) * .9), formants, rough)
+            v = size(v) * np.sin(np.linspace(0, np.pi, m)) ** .8 + .35 * size(band(r.standard_normal(m), 900, 4000)) * np.exp(-np.linspace(0, 7, m))
+            parts.append((k * gap, 1 - .09 * k, v))
+        return mix_(many * gap + .3, *parts)
+
+    save(folder, "laugh", in_place(syllables(96, 6, .15, .23, ((560, 200, 1.0), (1150, 300, .7), (2500, 700, .25)), .9), r, .85, 1.4, .9, .6), .8)
+    small_ = ((900, 260, 1.0), (2100, 500, .9), (3800, 900, .5))
+    save(folder, "mini_laugh", syllables(470, 7, .07, .105, small_, .35), .6)
+    save(folder, "mini_hurt", size(throat(r, .28, (900, 1250, 700), small_, .3)) * np.interp(np.linspace(0, 1, n_of(.28)), (0, .1, 1), (0, 1, 0)), .7)
+    n = n_of(1.8)
+    u = np.linspace(0, 1, n)
+    fall = np.sin(2 * np.pi * np.cumsum(np.interp(u, (0, .12, 1), (900, 1900, 420)) * (1 + .05 * np.sin(2 * np.pi * 9 * u * 1.8))) / SR)
+    save(folder, "mini_die", in_place((fall + .5 * size(throat(r, 1.8, (700, 1400, 380), small_, .4))) * np.interp(u, (0, .04, .5, 1), (0, 1, .6, 0)), r, .7, 1.6, 1.0, .8), .8)
+    save(folder, "bell", mix_(1.5, *[(at + k / 23, .75 + .25 * (k % 2), ring(r, ((2380, 1, .22), (2415, .8, .2), (5050, .5, .10), (7300, .3, .05)), .5, .002)) for at in (0, .55) for k in range(8)]), .7)
+    save(folder, "kick", mix_(.3, (0, 1, thud(120, .16)), (0, .5, cloth(r, .1, 500, 4000))), .8)
+    sheet = ((92, 1, .16), (147, .9, .13), (233, .6, .10), (410, .4, .07), (880, .25, .04))
+    bang = mix_(.7, (0, 1, ring(r, sheet, .6)), (0, .7, thud(70, .3)), (.05, .25, rattle(r, .3, [(0, 3, 1)], .6).sum(1)))
+    save(folder, "bang", bang, .95)
+    shards = [(r.exponential(.16), r.uniform(.1, .5), ring(r, ((r.uniform(2800, 8500), 1, r.uniform(.02, .07)), (r.uniform(5000, 12000), .6, .02)), .3)) for _ in range(70)]
+    save(folder, "glass", mix_(1.3, (0, 1, bang), (.02, .9, fade(band(r.standard_normal(n_of(.12)), 2500, 11000) * np.exp(-np.linspace(0, 6, n_of(.12))), .001, .02)), *shards), .95)
+    can = ((260, 1, .20), (395, .9, .18), (640, .8, .15), (1010, .6, .11), (1730, .5, .08), (2900, .3, .05))
+    save(folder, "bins", in_place(mix_(2.4, (0, 1, thud(60, .4)), *[(r.exponential(.42), r.uniform(.25, 1), ring(r, can, .7, .25)) for _ in range(22)]), r, .85, 1.3, 1.2, .5), .95)
+    n = n_of(1.8)
+    t = np.arange(n) / SR
+    stab = sum(np.sin(2 * np.pi * hz * t * (1 + .004 * np.sin(2 * np.pi * 6.3 * t + hz)) + k * np.sin(2 * np.pi * hz * t)) / (1 + i * .12) for i, hz in enumerate((523, 554, 740, 784, 1109, 1175, 1568, 1661, 2217, 2349)) for k in (1.6,))
+    save(folder, "sting", in_place(size(stab) * np.exp(-t / .5) * np.clip(t / .006, 0, 1) + .8 * np.concatenate([thud(40, .9), np.zeros(n - n_of(.9))]), r, .8, 1.8, 1.2, .8), .95)
+
+    # the giant: the same tune two octaves down, his feet, and how he ends
+    g = np.random.default_rng(220)
+    save(folder, "giant", in_place(np.tanh(1.3 * size(tune(g, 196.0, "b", 1.0, .6, 1.6))), g, .45, 4.2, .8, 2.5), .9)
+    n = n_of(1.5)
+    quake = lambda sec, hi: size(band(g.standard_normal(n_of(sec)), 28, hi)) * np.exp(-np.linspace(0, 5.5, n_of(sec)))
+    save(folder, "step", mix_(1.9, (0, 1, thud(31, 1.0)), (0, .8, thud(52, .5)), (.02, .6, quake(1.4, 260)), (.05, .16, cloth(g, .9, 700, 5000))), .97)
+    long = 3.4
+    n = n_of(long)
+    roar = throat(g, long, (52, 66, 60, 44, 30), ((210, 110, 1.0), (420, 150, .8), (820, 260, .35), (1900, 700, .12)), 1.0)
+    save(folder, "giant_die", in_place(np.tanh(2 * size(roar)) * np.interp(np.linspace(0, 1, n), (0, .04, .6, 1), (0, 1, .8, 0)), g, .6, 3.6, .8, 2), .95)
+    save(folder, "giant_fall", mix_(5.0, (0, 1, thud(27, 1.8)), (0, .9, thud(44, 1.0)), (0, .9, quake(3.8, 320)), (.1, .3, cloth(g, 2.6, 500, 5200)), (.1, .35, rattle(g, 3, [(k * .12, 7, 1 - k * .05) for k in range(14)], .8).sum(1))), .98)
+    x = tune(np.random.default_rng(230), 1479.98, "a", 0.0, .5, .3)
+    x = np.interp(np.arange(0, len(x) - 1, 1.62), np.arange(len(x)), x)  # a small man whistles fast and high
+    save_ears(folder, "wmini", in_place(x, r, .8, 1.4, 1.0, .5), .6, mp3=True)
+
+    # he burns: a loop; its last half second runs into its first
+    n = n_of(5.5)
+    fire = size(band(r.standard_normal(n), 70, 650) * np.clip(1 + .5 * slow(r, n, 6), .2, 2)) * .55 + .10 * size(band(r.standard_normal(n), 900, 5000)) * np.clip(1 + .6 * slow(r, n, 9), 0, 3)
+    for _ in range(120):
+        put(fire, fade(band(r.standard_normal(n_of(.02)), 1500, 9000) * np.exp(-np.linspace(0, 8, n_of(.02))), .0005, .004), r.uniform(0, 5.4), r.uniform(.1, .7) ** 2)
+    k = n_of(.5)
+    w = np.linspace(0, 1, k)
+    fire[:k] = fire[:k] * np.sqrt(w) + fire[-k:] * np.sqrt(1 - w)
+    save(folder, "crackle", fire[:-k], .7)
+
+
 if __name__ == "__main__":
-    main(sys.argv[1])
+    if sys.argv[2:] != ["tricks"]:
+        main(sys.argv[1])
+    tricks(sys.argv[1])

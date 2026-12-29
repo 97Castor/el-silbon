@@ -22,14 +22,45 @@ hat and carries a sack of bones. You hear him long before you see him. A story m
 - Shoot him, and he clutches his wounds and can hardly walk. More bullets, more time: eight seconds at the most. Then he
   screams, and comes after you much faster than before. Be far away by then.
 - A car does not save you. He lifts it over his head with you in it, and throws it. The third time he pulls you out.
+- Nor does distance, or a roof: he throws cars after you. Sometimes a live alligator.
+- If he catches you, you go into the sack, and you have one chance to break out: hammer **E** (**A** on a pad). If you are too
+  slow, you look out through a hole in the sack and see where he takes you, and wake up at dawn with less money: in the swamp,
+  out at sea, on a golf course, on a dump truck, or on top of a skyscraper.
 - Nothing kills him. A dog keeps him away, and dawn sends him home.
-- If he catches you, you go into the sack. You wake up at dawn, somewhere in the swamp, with less money.
+
+## What else he does
+
+**With cars.** He sits on your back seat when you look round. He jumps on your roof and beats the glass, until you swerve him
+off. He holds you by the bumper while your wheels spin. He tears off a door and throws it, swings your bike round his head,
+groans under a bus, and pulls a helicopter down that is taking off. He juggles with cars when he thinks that nobody looks, and
+bowls them into the bins. Car alarms go off wherever he walks.
+
+**After you.** On all fours in his rage, over the roofs in the city, low through the reeds in the swamp. In a stolen car, on a
+bicycle with a bell, or in a golf cart at twenty kilometres an hour.
+
+**When you fight.** Hit his head, and his hat flies off: he goes back for it, dusts it down and puts it on. Hit his arm, and he
+drops the sack and has to gather the bones. Set him on fire, and he runs on, burning. He catches a grenade and throws it back.
+The police shoot at him, so he throws their car. With five stars he comes to see that too.
+
+**The small and the big one.** The mini Silbón is as high as your knee and kicks your ankles. He cannot catch you, and he can
+be shot dead. The giant steps over houses. He can catch you, but he turns slowly and cannot reach you in a house. He dies too,
+after about two hundred and fifty bullets.
+
+**And.** He poses when you open the phone's camera with him in front of you. He opens an umbrella in the rain, whispers in
+Spanish behind you, wears a Santa hat at Christmas and a pumpkin at Halloween, and sunbathes on the beach by day, where he
+does nobody any harm.
+
+## The menu
+
+**F4** opens it (F6, if ViceMenu has F4 already). Call him the way you like, switch every one of his tricks on or off, and set
+how far he throws, how often the mini and the giant come, his costume, the hours, the loudness and the light on him.
 
 | | |
 |---|---|
 | ![Your car, in his hands](pictures/car.jpg) | ![Shot, he clutches his wounds](pictures/wounded.jpg) |
 | ![He waits on the path](pictures/path.jpg) | ![He comes](pictures/run.jpg) |
-| ![His face](pictures/face.jpg) | ![The sack](pictures/sack.jpg) |
+| ![The giant](pictures/giant.jpg) | ![The mini, beside a car](pictures/mini.jpg) |
+| ![At Christmas and at Halloween](pictures/costumes.jpg) | ![The sack](pictures/sack.jpg) |
 
 ![From all sides](pictures/turnaround.jpg)
 
@@ -50,7 +81,7 @@ mod has no game files in it, and changes none in the game's folder. To remove th
 
 Press **Delete**, day or night, and he comes. Press it again, and he runs at you. **Shift+Delete** sends him away.
 
-The key, the hours, his loudness and the light on him are in `ElSilbon\settings.ini`.
+The keys and everything in the menu are in `ElSilbon\settings.ini` too.
 
 ## If something is wrong
 
@@ -58,6 +89,8 @@ Open an issue with these two files from the mods folder: `ElSilbon\log.txt` and 
 
 - *He is a stranger in ordinary clothes.* His own figure could not be put into the game, so somebody stands in for him.
   The log says why.
+- *Your antivirus warns of it.* Microsoft looked at version 0.9.0 on 29 December 2026 and found no malware in it. Update the
+  antivirus and download the mod again. If it still warns, leave it on and open an issue with the exact name it shows.
 - *He stands in the ground or over it.* Change `height` in the settings.
 
 Made for build 1.0.2.1 of the game.
@@ -69,12 +102,12 @@ Made for build 1.0.2.1 of the game.
 - `python tools/pack.py <ElSilbon.asi> <ElSilbon.dll>` puts them into a zip with the files in `package/`.
 - A version tag does all of this on GitHub (`.github/workflows/release.yml`): the zips on the releases page are made there.
 - `tools/sounds.py` makes all of his sounds (Python with NumPy and SciPy, and ffmpeg). `tools/figure.py` made `figure.bin` and the two pictures next to it from the
-  Blender model, which is not in this repository.
+  Blender model, which is not in this repository, and `tools/costumes.py` put the hats on it.
 
-`hunt/test/` is a small world with trees, streets, a car and a dog, where the finished plugin hunts a make-believe player
-without the game. `python hunt/test/nights.py <folder> 20` runs twenty nights of each scene and looks at every frame of
-them: he must never appear, jump or vanish in plain view, never hang in the air, a car he throws must come down again, and
-the player must always get everything back.
+`hunt/test/` is a small world with streets, houses, cars, police, a helicopter and a dog, where the finished plugin hunts a
+make-believe player without the game. `python hunt/test/nights.py <folder> 5` runs five nights of each of its 42 scenes and
+looks at every frame of them: every trick has its turn, he must never appear, jump or vanish in plain view, never hang in the
+air, what he throws must come down again, and the player must always get everything back.
 
 ## Licence
 
