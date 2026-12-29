@@ -1,7 +1,8 @@
 // The hunt without the game: a stand-in ViceHook.dll with a small world behind it. The real ElSilbon.asi runs in it, night after
-// night, against a player who idles, looks round, runs, drives ... and every frame is looked at by the world itself: he must never
-// move or appear in plain view, never stand in a wall or in the air, and the player must always get everything back.
-//   world ElSilbon.asi <scene> <seed> [frames.csv]     (nights.py runs many)     scenes: idle careful glance runner city room driver parked dog mission pause key swim lost menu stuck
+// night, against a player who idles, looks round, runs, drives, shoots ... and every frame is looked at by the world itself: he must
+// never appear, jump or vanish in plain view, never stand in the air, a car he throws must come down again, and the player must
+// always get everything back.
+//   world ElSilbon.asi <scene> <seed> [frames.csv]     (nights.py runs many)     scenes: idle careful runner shooter ghost city room roof driver parked dog mission pause key swim lost menu stuck
 // Prints what happened; exit 1 when something was wrong.
 #define VICEHOOK_BUILDING
 #include <windows.h>
@@ -80,7 +81,7 @@ Vector3 g_loaded;
 double g_loadedAt;
 float g_loadTime = 3;
 
-struct Body { Entity e; uint64_t model; Vector3 at; float heading; bool ped, visible, frozen, solid, safe, alive, clip; };
+struct Body { Entity e; uint64_t model; Vector3 at; float heading; bool ped, visible, frozen, solid, safe, alive, clip; int gait = 0; float rate = 1, pace = 0; Vector3 way{}; };  // gait, rate: as the game walks them; way: a thrown car's, m/s
 std::map<uint64_t, Body> g_bodies;
 uint64_t g_nextBody = 100;
 Entity add(uint64_t model, Vector3 at, bool ped) {
@@ -90,7 +91,10 @@ Entity add(uint64_t model, Vector3 at, bool ped) {
     return e;
 }
 Entity g_me, g_car, g_him, g_dog;
-bool g_inCar, g_engine = true;
+bool g_inCar, g_shot;
+double g_heldAt = -9;     // when the plugin last pushed the car
+bool g_flying;            // the car is off the ground
+std::map<int, Vector3> g_bent;  // his bones as the plugin has turned them
 Body& me() { return g_bodies[g_me.a]; }
 Body* body(Entity e) { auto it = g_bodies.find(e.a); return it == g_bodies.end() || !(it->second.e == e) ? nullptr : &it->second; }
 
@@ -195,7 +199,7 @@ uint32_t g_state;
 bool g_mission;
 int64_t g_wallet = 12000;
 bool g_black, g_wasBlack;
-float g_dark, g_edges, g_grain, g_face, g_tilt;
+float g_dark, g_edges, g_grain, g_face;
 struct Heard { std::string name; float volume; double start, length; bool loop; };
 std::map<int, Heard> g_sounds;
 int g_nextSound = 1;
@@ -257,9 +261,25 @@ const std::unordered_map<std::string, Native>& natives() {
         {"SET_ENTITY_COLLISION", [] { need(0).solid = whole(2) != 0; }},
         {"SET_ENTITY_INVINCIBLE", [] { need(0).safe = whole(2) != 0; }},
         {"SET_ENTITY_AS_MISSION_ENTITY", [] { need(0); }}, {"SET_ENTITY_LOD_DIST", [] { need(0); }},
-        {"SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", [] { need(0); }}, {"SET_PED_CAN_RAGDOLL", [] { need(0); }}, {"TASK_STAND_STILL", [] { need(0); }}, {"STOP_PED_SPEAKING", [] { need(0); }},
-        {"CLEAR_PED_TASKS", [] { need(0).clip = false; }},
+        {"SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", [] { need(0); }}, {"SET_PED_CAN_RAGDOLL", [] { need(0); }}, {"SET_PED_KEEP_TASK", [] { need(0); }}, {"STOP_PED_SPEAKING", [] { need(0); }},
+        {"TASK_STAND_STILL", [] { need(0).gait = 0; }},
+        {"CLEAR_PED_TASKS", [] { need(0).clip = false, need(0).gait = 0; }},
         {"CLEAR_PED_TASKS_IMMEDIATELY", [] { need(0).clip = false; if (ent(0) == g_me) g_inCar = false; }},
+        {"TASK_GO_TO_ENTITY", [] {
+            const float gait = real(6);
+            if (!(ent(2) == g_me) || whole(4) != -1 || real(5) != .5f || !(gait == 1 || gait == 2 || gait == 3)) wrong("he is sent somewhere else");
+            need(0).gait = static_cast<int>(gait), need(0).clip = false;
+        }},
+        {"SET_PED_MOVE_RATE_OVERRIDE", [] { if (!(real(2) >= .5f && real(2) <= 3)) wrong("a pace of %f", real(2)); need(0).rate = real(2); }},
+        {"IS_PED_SHOOTING", [] { need(0); give<int>(g_shot); }},
+        {"IS_PED_MALE", [] { need(0); give<int>(1); }},
+        {"SET_ENTITY_VELOCITY", [] {
+            Body& b = need(0);
+            b.way = point(2);
+            if (!(b.e == g_car) || !(std::fabs(b.way.x) + std::fabs(b.way.y) + std::fabs(b.way.z) < 80)) wrong("the car is pushed wrongly");
+            g_heldAt = g_time, g_flying = true;
+        }},
+        {"SET_ENTITY_ANGULAR_VELOCITY", [] { const Vector3 v = point(2); if (!(ent(0) == g_car) || !(std::hypot(v.x, v.y) < 4)) wrong("the car is turned wrongly"); g_count["throws"]++; }},
         {"DELETE_ENTITY", [] {
             Entity e = *reinterpret_cast<Entity*>(g_args.at(0));
             if (e == g_me || !g_bodies.erase(e.a)) wrong("deleted something else");
@@ -269,7 +289,7 @@ const std::unordered_map<std::string, Native>& natives() {
         {"HAS_ANIM_DICT_LOADED", [] { give<int>(g_time > 2); }},
         {"PLAY_ENTITY_SCRIPTED_ANIM", [] {
             const char* b = reinterpret_cast<const char*>(g_args.at(2));
-            if (*reinterpret_cast<const float*>(b + 0x14) != 1 || *reinterpret_cast<const int*>(b + 0x28) != -1 || *reinterpret_cast<const uint64_t*>(b + 0x48) != 0x8000) wrong("a clip's settings are not in their places");
+            if (!(*reinterpret_cast<const float*>(b + 0x14) > .3f && *reinterpret_cast<const float*>(b + 0x14) < 3) || *reinterpret_cast<const float*>(b + 0x18) != 1 || *reinterpret_cast<const int*>(b + 0x28) != -1 || *reinterpret_cast<const uint64_t*>(b + 0x48) != 0x8000) wrong("a clip's settings are not in their places");
             need(0).clip = true;
         }},
         {"REQUEST_COLLISION_AT_COORD", [] {}},
@@ -282,8 +302,6 @@ const std::unordered_map<std::string, Native>& natives() {
             *reinterpret_cast<Vector3*>(g_args.at(2)) = best;
             give<int>(1);
         }},
-        {"SET_VEHICLE_ENGINE_ON", [] { need(0); g_engine = whole(2) != 0; }},
-        {"SET_VEHICLE_UNDRIVEABLE", [] { need(0); }}, {"SET_VEHICLE_LIGHTS", [] { need(0); }},
         {"DRAW_LIGHT_WITH_RANGE", [] { if (!(real(5) > 0 && real(6) > 0 && whole(2) <= 255)) wrong("a light's numbers are not in their places"); }},
     };
     return all;
@@ -332,8 +350,13 @@ VH_API BOOL spawnPed(uint64_t model, Vector3 at, float, Ped* out) {
     *out = g_him = add(model, at, true);
     return TRUE;
 }
-VH_API BOOL pedBoneRotationSet(Ped p, int bone, float, float, float z) { g_tilt = z; if (!body(p) || bone != 21030 || std::fabs(z) > 31) wrong("a bone is turned wrongly"); return TRUE; }
-VH_API void pedBoneRotationClear(Ped, int) { g_tilt = 0; }
+VH_API BOOL pedBoneRotationSet(Ped p, int bone, float x, float y, float z) {
+    const float most = std::max({std::fabs(x), std::fabs(y), std::fabs(z)});
+    if (!(p == g_him) || !body(p) || !(most < 130) || (bone == 21030 && most > 31)) wrong("a bone is turned wrongly");
+    g_bent[bone] = vec(x, y, z);
+    return TRUE;
+}
+VH_API void pedBoneRotationClear(Ped, int bone) { bone ? void(g_bent.erase(bone)) : g_bent.clear(); }
 VH_API uint32_t holdGameSaves(DWORD ms) { g_saves = g_time + ms / 1000.; return 0; }
 VH_API int64_t moneyGet(int) { return g_wallet; }
 VH_API BOOL moneyAdd(int, int64_t n) { if (g_wallet + n < 0) return FALSE; g_wallet += n; g_count["money"]++; return TRUE; }
@@ -347,7 +370,7 @@ VH_API void drawRect(float x, float y, float w, float h, uint32_t c) { if (x <= 
 VH_API int audioPlay(const wchar_t* path, float volume, BOOL loop) {
     HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     if (f == INVALID_HANDLE_VALUE) return wrong("no sound %ls", path), 0;
-    const double length = (GetFileSize(f, nullptr) - 44) / 128000.;
+    const double length = wcsstr(path, L".mp3") ? 12 : (GetFileSize(f, nullptr) - 44) / 128000.;
     CloseHandle(f);
     std::wstring w(path);
     w = w.substr(w.find_last_of(L'\\') + 1);
@@ -415,36 +438,56 @@ bool rushHeard(float* side) {
 }
 
 void play() {
-    static float target, speed, walk = .7f, stare;
-    static double lookAgain, heardAt = -1, away;
+    static float target, speed, walk = .7f, off;
+    static double lookAgain, heardAt = -1, shotAt;
     const float dt = static_cast<float>(kStep);
     Body& p = me();
     const Body* him = body(g_him);
+    g_shot = false;
     if (p.frozen) return;
-    const bool careful = g_scene == "careful" || g_scene == "glance" || g_scene == "runner" || g_scene == "city" || g_scene == "room" || g_scene == "parked" || g_scene == "driver" || g_scene == "mission";
+    const bool careful = g_scene == "careful" || g_scene == "shooter" || g_scene == "ghost" || g_scene == "roof" || g_scene == "runner" || g_scene == "city" || g_scene == "room" || g_scene == "parked" || g_scene == "driver" || g_scene == "mission";
     float side, rate = 2.2f;
     const bool rush = rushHeard(&side), sees = him && visibleParts(*him) > 3;
     if (!rush) heardAt = -1;
     else if (heardAt < 0) heardAt = g_time;
     if (careful) {
-        if (sees && g_edges > .1f && g_scene == "glance" && !rush) {  // sees him, and has better things to do
-            if ((stare += dt) > 1) target = g_yaw + kPi * .9f, stare = 0, lookAgain = g_time + 4, away = g_time + 1;
-            else if (g_time > away) target = heading(eye(), him->at);
+        if (sees && g_scene == "shooter") {  // aims at his chest, and shoots
+            target = heading(eye(), him->at), rate = 5;
+            g_pitch = std::atan2(him->at.z + .3f - eye().z, flat(eye(), him->at));
+            if (std::fabs(turn(target - g_yaw)) < .02f && g_time > shotAt) g_shot = true, shotAt = g_time + .5, g_count["shots"]++;
         } else if (sees && g_edges > .1f) target = heading(eye(), him->at), rate = 4;                      // there he is: keep looking
         else if (rush && g_time > heardAt + .45) target = g_yaw + (side > 0 ? -1.f : 1.f) * 1.4f, rate = 4.6f;  // turn to the louder ear
         else if (g_time > lookAgain) target = g_yaw + rnd(-2.6f, 2.6f), lookAgain = g_time + rnd(2, 6);
-        if (g_scene == "driver" && g_inCar && g_engine && !rush) target = ahead(0).x + heading(p.at, road(p.at.x + 25));
+        if (g_scene == "driver" && g_inCar && !rush) target = ahead(0).x + heading(p.at, road(p.at.x + 25));
     }
     const float miss = turn(target - g_yaw);
     if (careful) g_yaw += std::clamp(miss, -rate * dt, rate * dt);
 
     if (g_inCar) {
         Body& c = g_bodies[g_car.a];
-        const float want = g_scene == "parked" ? 0.f : g_engine ? 24.f : 0.f;
+        if (g_flying) {  // where he pushes it, and then as a stone
+            speed = 0;
+            if (g_time > g_heldAt + 1.5 * dt) c.way.z -= 9.8f * dt;
+            const Vector3 to = vec(c.at.x + c.way.x * dt, c.at.y + c.way.y * dt, c.at.z + c.way.z * dt);
+            if (shoot(c.at, vec(to.x + c.way.x * .05f, to.y + c.way.y * .05f, to.z + std::max(0.f, c.way.z) * .1f), g_car, nullptr, true) && c.at.z > land(c.at.x, c.at.y) + 1) c.way.x = c.way.y = 0, c.at.z = std::min(c.at.z, to.z);
+            else c.at = to;
+            const float ground = land(c.at.x, c.at.y) + .7f;
+            g_count["highest car, dm"] = std::max(g_count["highest car, dm"], static_cast<int>((c.at.z - ground) * 10));
+            if (c.at.z <= ground) {
+                c.at.z = ground;
+                if (g_time > g_heldAt + 1) g_flying = false, c.way = {}, off = c.at.y - road(c.at.x).y;
+            }
+            if (g_flying && g_time > g_heldAt + 8) wrong("the car does not come down");
+            p.at = up(c.at, .3f);
+            if (flat(p.at, g_loaded) > 100) g_loaded = p.at;
+            return;
+        }
+        const float want = g_scene == "parked" || g_time < g_heldAt + 6 ? 0.f : 24.f;
         speed += std::clamp(want - speed, -5 * dt, 4 * dt);
+        off -= std::clamp(off, -3 * dt, 3 * dt) * (speed > 1);  // back to the road
         const float s = c.at.x + speed * dt / std::sqrt(1 + std::pow(60 / 140.f * std::cos(c.at.x / 140), 2.f));
         const Vector3 r = road(s);
-        c.at = g_scene == "parked" ? c.at : vec(r.x, r.y, land(r.x, r.y) + .7f);
+        if (g_scene != "parked") c.at = vec(r.x, r.y + off, land(r.x, r.y + off) + .7f);
         p.at = up(c.at, .3f);
         if (flat(p.at, g_loaded) > 100) g_loaded = p.at;  // the land loads along the way
         return;
@@ -457,9 +500,31 @@ void play() {
         else walk += 1;
         if (flat(p.at, g_loaded) > 100) g_loaded = p.at;
     }
-    const float floor = land(p.at.x, p.at.y) + 1;
+    const float floor = (g_scene == "roof" && std::fabs(p.at.x - 30) < 5 && std::fabs(p.at.y - 20) < 5 ? 22 : land(p.at.x, p.at.y)) + 1;
     if (p.at.z - floor > 3) wrong("the player falls %.0f m", p.at.z - floor);
     p.at.z = floor;
+}
+
+// ---- he, as the game walks him ----
+
+void walkHim() {
+    Body* h = body(g_him);
+    const float dt = static_cast<float>(kStep);
+    if (!h || h->frozen) return h ? void(h->pace = 0) : void();
+    if (!h->solid) wrong("he falls through the ground");
+    constexpr float kSpeed[] = {0, 1.4f, 3.4f, 6.2f};
+    const float gap = flat(h->at, me().at), want = g_scene == "ghost" || gap < .9f ? 0 : kSpeed[h->gait] * h->rate;
+    h->pace += std::clamp(want - h->pace, -20 * dt, 9 * dt);
+    const float to = heading(h->at, me().at);
+    for (const float a : {0.f, .3f, -.3f, .7f, -.7f, 1.2f, -1.2f, 1.7f, -1.7f, 2.4f}) {
+        const Vector3 way = ahead(to + a), chest = up(h->at, -.2f);
+        VhRayHit hit{};
+        if (shoot(chest, vec(chest.x + way.x * 1.1f, chest.y + way.y * 1.1f, chest.z), g_him, &hit, true) && !(hit.entity == g_me)) continue;
+        h->at.x += way.x * h->pace * dt, h->at.y += way.y * h->pace * dt, h->heading = to + a;
+        break;
+    }
+    h->at.z = land(h->at.x, h->at.y) + 1;
+    h->rate = 1;  // for one frame, as in GTA V
 }
 
 // ---- what must hold in every frame ----
@@ -467,28 +532,33 @@ void play() {
 void look() {
     static Body was;
     static bool had;
-    static double blackSince;
+    static double blackSince, airSince;
     const Body* him = body(g_him);
-    float side;
-    const bool rush = rushHeard(&side), dark = g_black || g_wasBlack;
+    const bool dark = g_black || g_wasBlack || g_state, carries = g_time < g_heldAt + .1;
     const int parts = him ? visibleParts(*him) : 0;
-    if (had && was.visible && !dark && !rush && (!him || !him->visible || flat(him->at, was.at) > .02f)) {
+    const float moved = him && had ? flat(him->at, was.at) : 0;
+    if (had && was.visible && !dark && (!him || !him->visible || moved > 36 * kStep)) {
         const int still = visibleParts(was);  // where he was a moment ago, seen from where they look now
-        if (still > (flat(was.at, me().at) < 75 ? 2 : 4)) wrong("he %s in plain view, %.0f m from the player, %d of 15 seen", him && him->visible ? "moved" : "went", flat(was.at, me().at), still);
+        if (still > (flat(was.at, me().at) < 75 ? 2 : 4)) wrong("he %s in plain view, %.0f m from the player, %d of 15 seen", him && him->visible ? "jumped" : "went", flat(was.at, me().at), still);
     }
-    if (him && parts > 2 && !dark && !rush && !(had && was.visible && flat(him->at, was.at) < .02f) && flat(him->at, me().at) < 105) wrong("he appeared in plain view, %.0f m from the player, %d of 15 seen", flat(him->at, me().at), parts);
-    if (him && him->visible && !rush) {
+    if (him && parts > 2 && !dark && !(had && was.visible && moved <= 36 * kStep) && flat(him->at, me().at) < 105) wrong("he appeared in plain view, %.0f m from the player, %d of 15 seen", flat(him->at, me().at), parts);
+    if (him && him->visible) {
+        const bool fresh = !had || !was.visible, walks = !him->frozen;
         const float over = him->at.z - 1 - land(him->at.x, him->at.y);
-        bool on = std::fabs(over) < .1f, in = false;
+        bool on = std::fabs(over) < (walks || fresh ? .1f : .6f), in = false;
         for (const Box& b : g_boxes) {
             if (him->at.x < b.x0 || him->at.x > b.x1 || him->at.y < b.y0 || him->at.y > b.y1) continue;
-            on |= std::fabs(him->at.z - 1 - b.z1) < .1f, in |= him->at.z > b.z0 && him->at.z < b.z1;
+            on |= std::fabs(him->at.z - 1 - b.z1) < .6f, in |= him->at.z > b.z0 && him->at.z < b.z1;
         }
-        if (!on || in) wrong("he stands %s, %.1f m over the ground", in ? "in a wall" : "in the air", over);
-        if (water(him->at.x, him->at.y) > him->at.z - .3f) wrong("he stands in deep water");
-        if (him->solid || !him->safe || !him->frozen) wrong("he can be pushed or hurt");
-    }
-    if (rush && had && him && him->visible && !him->clip && flat(him->at, was.at) > .01f) wrong("he glides without his clip");
+        airSince = on || carries || flat(him->at, me().at) < 8 ? 0 : airSince ? airSince : g_time;
+        if ((walks && !on) || (airSince && g_time > airSince + 2)) wrong("he is in the air, %.1f m over the ground", over), airSince = 0;
+        if (in && walks && flat(him->at, was.at) > .01f) wrong("the game walks him in a wall");
+        if (in) g_count["frames in walls"]++;
+        if (fresh && water(him->at.x, him->at.y) > him->at.z - .3f) wrong("he comes up in deep water");
+        if (!him->safe || him->solid == him->frozen) wrong("he can be hurt, or pushed, or he falls");
+        if (him->frozen && was.frozen && !fresh && moved > .01f && !him->clip && !carries && !dark) wrong("he glides without his clip");
+        g_count[walks ? "frames walked" : him->clip ? "frames as a ghost" : "frames standing"]++;
+    } else if (!g_bent.empty() && had && !was.visible) wrong("his bones stay turned");
     if (g_black) blackSince = blackSince ? blackSince : g_time;
     else blackSince = 0;
     if (blackSince && g_time - blackSince > 90) wrong("black for too long"), blackSince = g_time;
@@ -504,6 +574,7 @@ void press(bool shift) {
 
 void tick() {
     play();
+    walkHim();
     g_wasBlack = g_black, g_black = false, g_dark = g_edges = g_grain = g_face = 0;
     if (g_time >= g_script.wake) SwitchToFiber(g_script.fiber);
     look();
@@ -511,8 +582,12 @@ void tick() {
         const Body* h = body(g_him);
         const bool shown = h && h->visible;
         fprintf(g_csv, "F,%.3f,%.4f,%.3f,%.3f,%.3f,%.4f,%.4f,%d,%d,%.3f,%.3f,%.3f,%.3f,%.2f,%d,%.3f,%.3f,%.3f,%.3f", g_time, g_clock, me().at.x, me().at.y, me().at.z, g_yaw, g_pitch, g_inCar, shown,
-                shown ? h->at.x : 0, shown ? h->at.y : 0, shown ? h->at.z : 0, shown ? h->heading : 0, g_tilt, shown && h->clip, g_dark, g_edges, g_grain, g_face);
+                shown ? h->at.x : 0, shown ? h->at.y : 0, shown ? h->at.z : 0, shown ? h->heading : 0, g_bent.count(21030) ? g_bent[21030].z : 0.f, shown && (h->clip || !h->frozen), g_dark, g_edges, g_grain, g_face);
         for (auto& [id, s] : g_sounds) fprintf(g_csv, ",%d:%.3f", id, s.volume);
+        if (const Body* c = body(g_car)) fprintf(g_csv, "\nC,%.3f,%.3f,%.3f,%.3f", g_time, c->at.x, c->at.y, c->at.z);
+        if (!g_bent.empty()) fprintf(g_csv, "\nB,%.3f", g_time);
+        for (auto& [bone, v] : g_bent) fprintf(g_csv, ",%d:%.2f:%.2f:%.2f", bone, v.x, v.y, v.z);
+        if (g_shot) fprintf(g_csv, "\nP,%.3f", g_time);
         fprintf(g_csv, "\n");
     }
     g_time += kStep;
@@ -543,6 +618,9 @@ extern "C" __declspec(dllexport) int world_run(int count, wchar_t** words) {
             }
     else if (g_scene == "room") {
         for (const Box& b : {Box{20, 10, 9, 20.2f, 32, 13}, {44, 10, 9, 44.2f, 32, 13}, {20, 10, 9, 44, 10.2f, 13}, {20, 32, 9, 44, 32.2f, 13}, {20, 10, 12.8f, 44, 32, 13.2f}, {33, 10, 9, 33.2f, 24, 13}}) g_boxes.push_back(b);
+    } else if (g_scene == "roof") {
+        g_boxes.push_back({25, 15, 0, 35, 25, 22});
+        me().at = vec(30, 20, 23);
     } else if (g_scene != "swim")
         for (int i = 0; i < 260; i++) {  // trees
             const float x = rnd(-350, 350), y = rnd(-350, 350);
@@ -587,11 +665,11 @@ extern "C" __declspec(dllexport) int world_run(int count, wchar_t** words) {
     const Body* him = body(g_him);
     if (g_scene != "key" && him) wrong("he is still there by day");
     if (g_scene != "key" && (me().frozen || me().safe)) wrong("the player is left held or invincible");
-    if (!g_engine) wrong("the car is left dead");
+    if (g_car.valid() && (g_flying || std::fabs(g_bodies[g_car.a].at.z - .7f - land(g_bodies[g_car.a].at.x, g_bodies[g_car.a].at.y)) > .1f)) wrong("the car is left in the air");
     if (g_scene != "key" && (g_black || g_edges > 0)) wrong("the picture is left dark");
     for (auto& [id, s] : g_sounds) if (g_scene != "key" && s.loop && s.volume > 0) wrong("a sound is left playing");
     if (g_unload) g_unload();
-    if (body(g_him) || me().frozen || me().safe) wrong("something is left behind when the plugins reload");
+    if (body(g_him) || me().frozen || me().safe || !g_bent.empty()) wrong("something is left behind when the plugins reload");
     if (g_starts && g_ends < g_starts) wrong("ElSilbon.dll was not told that it went well");
     if (g_csv) fclose(g_csv);
     printf("%s %d: %d wrong;", g_scene.c_str(), seed, g_wrong);

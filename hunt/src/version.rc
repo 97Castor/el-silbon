@@ -1,0 +1,26 @@
+// Windows shows this under Properties, Details. The version is the one in figure/Cargo.toml.
+#include <winres.h>
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION EL_NUMBERS
+PRODUCTVERSION EL_NUMBERS
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_DLL
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "97Castor"
+            VALUE "FileDescription", "El Silbon hunts (a plugin for ViceHook)"
+            VALUE "FileVersion", EL_VERSION
+            VALUE "LegalCopyright", "MIT licence, https://github.com/97Castor/el-silbon"
+            VALUE "OriginalFilename", "ElSilbon.asi"
+            VALUE "ProductName", "El Silbon"
+            VALUE "ProductVersion", EL_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

@@ -3,8 +3,8 @@ One line per scene: how often each thing happened in a night. Then everything th
 import collections, concurrent.futures, os, re, shutil, subprocess, sys
 
 here, seeds = os.path.abspath(sys.argv[1]), int(sys.argv[2])
-scenes = sys.argv[3:] or "idle careful glance runner city room driver parked dog mission pause key swim lost menu stuck".split()
-SAID = {"steps": "step ", "blinked": "step . in a blink", "stared": "stared down", "runs": "he runs", "stopped": "stopped", "lost": "he lost", "caught": "caught", "road": "on the road", "engine": "the engine"}
+scenes = sys.argv[3:] or "idle careful runner shooter ghost city room roof driver parked dog mission pause key swim lost menu stuck".split()
+SAID = {"here": "he is here", "lost": "he lost", "runs": "he runs", "shot": "shot from", "rage": "he comes for", "caught": "caught", "takes": "he takes the car", "flies": "the car flies", "stuck": "the car does not", "ghost": "the game (?:moves|finds) him", "fell": "he fell", "dog": "a dog"}
 
 
 def night(job):

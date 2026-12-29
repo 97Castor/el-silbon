@@ -89,7 +89,7 @@ inline float g_dt;    // the last frame's part of it
 
 // ---- Sound. Every sound has a channel, and a new one there takes the old one's place. ----
 
-enum Channel { kWhistle, kBonesL, kBonesR, kRushL, kRushR, kStare, kVoice, kGoing };
+enum Channel { kWhistleL, kWhistleR, kBonesL, kBonesR, kRushL, kRushR, kStare, kVoice, kSack, kGoing };
 
 struct Sound {
     int channel, id;
@@ -98,6 +98,10 @@ struct Sound {
 inline std::vector<Sound> g_sounds;
 inline std::mutex g_soundLock;
 inline ULONGLONG g_lastFrame;
+
+inline bool playing(int channel) {
+    return std::any_of(g_sounds.begin(), g_sounds.end(), [&](const Sound& s) { return s.channel == channel; });
+}
 
 inline void fade(int channel, float want, float seconds) {
     std::lock_guard<std::mutex> lock(g_soundLock);
@@ -112,7 +116,7 @@ inline void quiet(float seconds, bool voiceToo = true) {
 
 inline void play(Channel channel, const std::string& name, float volume, bool loop = false) {
     fade(channel, 0, .08f);
-    const std::wstring path = g_home + L"sounds\\" + std::wstring(name.begin(), name.end()) + L".wav";
+    const std::wstring path = g_home + L"sounds\\" + std::wstring(name.begin(), name.end()) + (name[0] == 'w' || !name.rfind("beat", 0) ? L".mp3" : L".wav");  // whistles and the bones that go with them
     const int id = audioPlay(path.c_str(), volume * g_set.volume, loop);
     char why[200] = "";
     if (!id) return audioError(why, sizeof(why)), say("no sound %s: %s", name.c_str(), why);

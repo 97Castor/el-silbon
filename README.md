@@ -14,15 +14,20 @@ hat and carries a sack of bones. You hear him long before you see him. A story m
 ## How he hunts
 
 - He comes every night from 21:00 to 04:00, in the city and in the swamp, whether you are alone or not.
-- He never moves while you can see him. Look away, and he is closer.
-- Find him and stare him down, and he is gone. For now.
-- When the whistling stops, turn round. Fast.
-- A car does not save you. He stands on the road ahead, and then your engine dies.
-- Bullets do nothing. A dog keeps him away, and dawn sends him home.
+- He walks. Straight at you, always a little faster than you go, and where there is no way for him he comes through the wall.
+- His whistle is the one of the legend: do re mi fa, higher and higher, then down to one long, trembling note. It is deep
+  for Jason and thin for Lucia. Loud and close means that he is far. It never comes from where he stands, but the bones in
+  his sack do.
+- When the whistling stops, he runs.
+- Shoot him, and he clutches his wounds and can hardly walk. More bullets, more time: eight seconds at the most. Then he
+  screams, and comes after you much faster than before. Be far away by then.
+- A car does not save you. He lifts it over his head with you in it, and throws it. The third time he pulls you out.
+- Nothing kills him. A dog keeps him away, and dawn sends him home.
 - If he catches you, you go into the sack. You wake up at dawn, somewhere in the swamp, with less money.
 
 | | |
 |---|---|
+| ![Your car, in his hands](pictures/car.jpg) | ![Shot, he clutches his wounds](pictures/wounded.jpg) |
 | ![He waits on the path](pictures/path.jpg) | ![He comes](pictures/run.jpg) |
 | ![His face](pictures/face.jpg) | ![The sack](pictures/sack.jpg) |
 
@@ -43,8 +48,7 @@ mod has no game files in it, and changes none in the game's folder. To remove th
 
 ## Try him at once
 
-Press **Delete**, day or night, and he comes. Each further press brings him one step nearer, up to the end.
-**Shift+Delete** sends him away.
+Press **Delete**, day or night, and he comes. Press it again, and he runs at you. **Shift+Delete** sends him away.
 
 The key, the hours, his loudness and the light on him are in `ElSilbon\settings.ini`.
 
@@ -64,12 +68,13 @@ Made for build 1.0.2.1 of the game.
 - `hunt/` makes `ElSilbon.asi`, the hunt itself: `cmake -B build -A x64`, then `cmake --build build --config Release`.
 - `python tools/pack.py <ElSilbon.asi> <ElSilbon.dll>` puts them into a zip with the files in `package/`.
 - A version tag does all of this on GitHub (`.github/workflows/release.yml`): the zips on the releases page are made there.
-- `tools/sounds.py` makes all of his sounds. `tools/figure.py` made `figure.bin` and the two pictures next to it from the
+- `tools/sounds.py` makes all of his sounds (Python with NumPy and SciPy, and ffmpeg). `tools/figure.py` made `figure.bin` and the two pictures next to it from the
   Blender model, which is not in this repository.
 
 `hunt/test/` is a small world with trees, streets, a car and a dog, where the finished plugin hunts a make-believe player
 without the game. `python hunt/test/nights.py <folder> 20` runs twenty nights of each scene and looks at every frame of
-them: he must never move in plain view, never stand in a wall, and always give the player everything back.
+them: he must never appear, jump or vanish in plain view, never hang in the air, a car he throws must come down again, and
+the player must always get everything back.
 
 ## Licence
 
