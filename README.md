@@ -8,9 +8,8 @@ hat and carries a sack of bones. You hear him long before you see him. A story m
 
 **The quieter he whistles, the closer he is.**
 
-> This is a trial version. 0.12.0 mends what was wrong in the game: the sizes of the mini and the giant, his poses, and that he
-> was black from afar. It works in a small test world of its own, but it has not been proven in the game yet: save into a separate
-> slot first.
+> This is a trial version. It works in a small test world of its own, but it has not been proven in the game yet: save into a
+> separate slot first.
 
 ## How he hunts
 
@@ -110,7 +109,7 @@ Made for build 1.0.2.1 of the game.
 `hunt/src/poses.h` is worked out by a script on the bones of his figure, which are the game's, so it is not in here.
 
 `hunt/test/` is a small world with streets, houses, cars, police, a helicopter and a dog, where the finished plugin hunts a
-make-believe player without the game. `python hunt/test/nights.py <folder> 5` runs five nights of each of its 42 scenes and
+make-believe player without the game. `python hunt/test/nights.py <folder> 5` runs five nights of each of its 51 scenes and
 looks at every frame of them: every trick has its turn, he must never appear, jump or vanish in plain view, never just go, never hang in the
 air, what he throws must come down again, and the player must always get everything back.
 

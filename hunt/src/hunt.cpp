@@ -7,7 +7,7 @@
 //
 // game.h: the log, the settings, sound and picture. him.h: his figure and how he moves. night.h: the state of the hunt and his
 // voice. tricks.h: what he lifts, throws and holds. sack.h: in the sack and out of it. shows.h: the mini, the giant and the
-// fun. menu.h: F4. Here they come together.
+// fun. play.h: the player is him. menu.h: F4. Here they come together.
 #include "menu.h"
 
 namespace {
@@ -251,6 +251,9 @@ void key(DWORD vk, WORD, BYTE, BOOL, BOOL alt, BOOL wasDown, BOOL isUp) {
             if ((k == m.vk || k == m.pad) && (!wasDown || m.bit < kEnterKey)) g_menuKeys |= m.bit;
     if (wasDown) return;
     if (k == 'E' || k == 0xC3) g_presses++;  // VK_GAMEPAD_A
+    if (g_be && !g_menuOpen)
+        for (const auto& d : kDeeds)
+            if (k == d.vk || k == d.pad) g_deeds |= d.deed, g_byPad = k == d.pad;
     if (g_set.menu && k == g_set.menu && !alt) g_menuKeys |= kToggle;
     if (g_set.key && k == g_set.key) g_press = GetAsyncKeyState(VK_SHIFT) < 0 ? 2 : 1;
 }
@@ -318,6 +321,10 @@ void script() {
         seePlayer();
         soft();
         const int press = g_press.exchange(0);
+        if (press == 3) {
+            be();
+            continue;
+        }
         if (press == 1 && g_want != kAnyone && me.adrift && !me.heli) {
             g_want = kAnyone, say("called, but there is no ground for him");
             showNotification(tr("El Silbón: not here, on the water or in the air", "El Silbón: ide, a vízre vagy a levegőbe nem jön"));
@@ -363,6 +370,7 @@ void script() {
 void unload() {
     camera(false);
     if (g_held) hold(false);
+    if (g_be) dropIt();
     if (g_soft) ENTITY::SET_ENTITY_INVINCIBLE(me.ped, FALSE);
     g_air.clear();
     tidy(true);

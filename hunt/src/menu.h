@@ -1,6 +1,6 @@
-// The menu: call him as they like him, switch his tricks, set how strong he is.
+// The menu: be him, call him as they like him, switch his tricks, set how strong he is.
 #pragma once
-#include "shows.h"
+#include "play.h"
 
 namespace {
 
@@ -44,7 +44,7 @@ void menu() {
     const auto hour = [](int h) { return std::to_string(h) + ":00"; };
     switch (page) {
     case kMain:
-        lines = {{tr("Call him now", "Hívd ide most"), ">"}, {tr("His tricks", "Trükkjei"), ">"}, {tr("Settings", "Beállítások"), ">"}, {tr("Send him away", "Küldd el"), ""}};
+        lines = {{g_be ? tr("Be yourself again", "Légy megint önmagad") : tr("BE EL SILBÓN YOURSELF", "LÉGY TE EL SILBÓN"), ""}, {tr("Call him now", "Hívd ide most"), ">"},{tr("His tricks", "Trükkjei"), ">"}, {tr("Settings", "Beállítások"), ">"}, {tr("Send him away", "Küldd el"), ""}};
         break;
     case kCall:
         title = tr("CALL HIM NOW", "HÍVD IDE MOST");
@@ -74,8 +74,8 @@ void menu() {
         if (page == kMain) g_menuOpen = false, g_set.write();
         page = kMain;
     } else if (page == kMain && (enter || way > 0)) {
-        if (line < 3) page = line + 1;
-        else if (enter) g_press = 2, g_menuOpen = false, g_set.write();
+        if (line >= kCall && line <= kValues) page = line;
+        else if (enter) g_press = line ? 2 : 3, g_menuOpen = false, g_set.write();
     } else if (page == kCall && enter) {
         if (kCalls[line].kind == kPassenger && !me.car.valid()) showNotification(tr("Get into a car first", "Előbb ülj be egy kocsiba"));
         else g_want = kCalls[line].kind, g_press = 1, g_menuOpen = false, g_set.write();

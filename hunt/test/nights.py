@@ -5,6 +5,7 @@ import collections, concurrent.futures, json, os, re, shutil, subprocess, sys, t
 
 here, seeds = os.path.abspath(sys.argv[1]), int(sys.argv[2])
 scenes = sys.argv[3:] or ("calls town walks shots trips swerve mini giant house bumper bike bus heli police five rain fire grenade photo beach escape xmas hat arm "
+                          "be bedrive besave beswap bedie bereload benever benosave benight "
                           "idle careful runner shooter ghost city room roof driver parked dog mission pause key swim lost menu stuck").split()
 SAID = {"here": "he is here", "lost": "he lost", "shot": "shot from", "rage": "he comes for", "caught": "caught", "ghost": "the game (?:moves|finds) him", "fell": "he fell", "burns": "he is on fire", "rain": "it rains", "nothing": "that cannot be done here|there is no"}
 plan = {"start": time.time(), "nights": [[s, i] for s in scenes for i in range(1, seeds + 1)], "done": {}}

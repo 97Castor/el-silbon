@@ -10,7 +10,7 @@
 namespace {
 
 HMODULE g_module;
-std::atomic<int> g_press;  // the key: 1, with Shift 2
+std::atomic<int> g_press;  // the key: 1, with Shift 2; the menu: 3, to be him and to be themselves again
 
 // His three figures: a ped's bones can be scaled in the game, but not that far
 constexpr struct {
@@ -149,7 +149,10 @@ struct {
     float astray;        // metres he has walked that brought him no nearer
     float best;          // the nearest the ghost has come, and when
     double bestAt;
+    float full = 1;      // how large his sack is
 } him;
+bool g_be;               // the player is him: play.h
+Ped g_own;               // and this is their own character meanwhile
 const Pose* g_pose;      // what his bones go to, null for the game's own movement
 Pose g_live;             // a pose that moves
 float g_quick = kQuick;  // how fast they go there; 0: at once, for a movement that is worked out for every frame
@@ -220,7 +223,7 @@ void dress() {
     const Costume c = costume();
     const auto size = [](int bone, float s) { s == 1 ? pedBoneTransformClear(him.ped, bone) : void(pedBoneTransformSet(him.ped, bone, 0, 0, 0, s, s, s)); };
     size(kHatBone, him.bare || c != kPlain ? .1f : 1);
-    size(kSackBone, him.light ? .1f : 1);
+    size(kSackBone, him.light ? .1f : him.full);
     size(kSantaBone, c == kSanta && !him.bare ? 4.f : 1);
     size(kPumpkinBone, c == kPumpkin ? 4.f : 1);
 }
@@ -342,11 +345,19 @@ void remove() {
     if (there(him.ped)) {
         hide();
         alignas(16) Ped gone = him.ped;
-        ENTITY::DELETE_ENTITY(reinterpret_cast<Any>(&gone));
+        if (gone == PLAYER::PLAYER_PED_ID()) ENTITY::SET_ENTITY_AS_NO_LONGER_NEEDED(reinterpret_cast<Any>(&gone));  // never the player's own body
+        else ENTITY::DELETE_ENTITY(reinterpret_cast<Any>(&gone));
     }
     if (him.own && !him.told) came(him.model);
     him = {};
     g_burns = 0, g_life = -1;
+}
+
+void brace() {  // what every body of his needs
+    ENTITY::SET_ENTITY_INVINCIBLE(him.ped, TRUE);
+    ENTITY::SET_ENTITY_LOD_DIST(him.ped, 9000);
+    PED::SET_PED_CAN_RAGDOLL(him.ped, FALSE);
+    AUDIO::STOP_PED_SPEAKING(him.ped, TRUE);
 }
 
 // He exists from here on, hidden: himself, the giant or the mini, by SIZE. The script waits while his model loads.
@@ -368,13 +379,10 @@ bool make(float size = 1) {
     him.made = g_now, him.side = rnd(0, 1) < .5f ? 1.f : -1.f;
     halt(), hide(), grow(size), dress();
     ENTITY::SET_ENTITY_AS_MISSION_ENTITY(him.ped, TRUE, TRUE);
-    ENTITY::SET_ENTITY_INVINCIBLE(him.ped, TRUE);
-    ENTITY::SET_ENTITY_LOD_DIST(him.ped, 9000);
+    brace();
     PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(him.ped, TRUE);
-    PED::SET_PED_CAN_RAGDOLL(him.ped, FALSE);
     PED::SET_PED_KEEP_TASK(him.ped, TRUE);
     if (him.body != 1) PED::SET_PED_LEG_IK_MODE(him.ped, 0);  // that is made for legs of a man's length
-    AUDIO::STOP_PED_SPEAKING(him.ped, TRUE);
     say("%s is in the world, hidden, %.1f times himself", him.own ? kBodies[him.model].name : "his stand-in", him.size);
     seePlayer();
     return true;
@@ -429,11 +437,13 @@ bool dance(uint32_t dict, uint32_t clip, bool loop = true) {
 void fly();       // tricks.h: what is in the air
 void tidy(bool);  // tricks.h: what has to go
 void menu();      // menu.h
+void live();      // play.h: the player is him
+void panel();     // play.h: and what they can do then
 
 // He on the map, wherever he is and however far, and how far that is
 void mark() {
     static double again;
-    const bool about = there(him.ped) && (him.shown || him.away);
+    const bool about = !g_be && there(him.ped) && (him.shown || him.away);
     g_away = about ? flat(where(him.ped), where(me.ped)) : -1;
     if (about == (g_mark != 0)) return;
     if (!about) return mapMarkerRemove(g_mark), void(g_mark = 0);
@@ -447,7 +457,7 @@ void mark() {
 void keepPainting() {
     for (;; WAIT(0)) {
         if (!g_painted || seconds() < g_painted + .004) continue;
-        mark(), runPicture();
+        mark(), runPicture(), panel();
     }
 }
 
@@ -460,13 +470,15 @@ void frame() {
     mark();
     runSounds();
     runPicture();
+    panel();
     menu();
     fly();
     tidy(false);
+    if (g_be) live();
     if (him.shown) bend();
     if (him.own && !him.told && g_now > him.made + 5) him.told = true, came(him.model);
     if (him.shown && g_set.light > 0) {  // a little cold light on his face and chest, or he is black on black, and more of it the farther he is; red in his rage
-        const Vector3 to = ahead(heading(him.at, me.at));
+        const Vector3 to = ahead(heading(him.at, g_be ? me.cam : me.at));
         const bool fire = g_now < g_burns, red = fire || g_now < g_rage;
         const float s = std::max(.4f, him.size), more = std::clamp(1 + (g_away - 60) / 90, 1.f, 4.f) * std::max(1.f, s / 3);
         GRAPHICS::DRAW_LIGHT_WITH_RANGE(vec(him.at.x + to.x * 1.5f * s, him.at.y + to.y * 1.5f * s, him.at.z + 1.4f * him.size), red ? 225 : 150, fire ? 120 : red ? 70 : 175, red ? 45 : 215, 4.5f * s,
@@ -475,9 +487,10 @@ void frame() {
 }
 
 // What keeps him from hunting them: a cutscene, a menu, death
+uint32_t g_usual;  // what the game says all the time while the player is him
 uint32_t busy() {
     static uint32_t stuck = VH_STATE_SWITCHING | VH_STATE_CUTSCENE | VH_STATE_SHOP_MENU;  // ViceHook itself has not proven these
-    const uint32_t state = g_state(nullptr) & ~VH_STATE_PHONE;
+    const uint32_t state = g_state(nullptr) & ~VH_STATE_PHONE & ~g_usual;
     stuck &= state;
     return g_now > 120 ? state & ~stuck : state;  // one that has been on in every frame of two minutes says nothing
 }
@@ -503,7 +516,7 @@ bool step() {
     frame();
     seePlayer();
     soft();
-    return there(him.ped) && !busy() && g_press != 2 && (g_summoned || !mission());
+    return there(him.ped) && !busy() && g_press < 2 && (g_be ? me.ped == him.ped : g_summoned || !mission());
 }
 
 // While one lives a trick runs: the log says so, and the trial world knows that he may do more than walk.

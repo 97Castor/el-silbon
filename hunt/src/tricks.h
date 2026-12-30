@@ -6,6 +6,8 @@
 namespace {
 
 void sack(const char* how);  // sack.h
+Ped prey(Vector3 at);        // play.h: whom an alligator of the player's goes for
+Vector3 aimAt(Vector3 from, float speed, float* time, Entity what);  // play.h: where a throw of theirs comes down, and when
 
 constexpr uint64_t kAlligator = 0xD824844D21A18524ull;  // crr_alligator_american_m_00
 constexpr uint64_t kDoorProp = 0x3070676418D8BD7Cull;   // prop_am_scrap_car_door_01a
@@ -34,6 +36,13 @@ Entity keep(Entity e, double seconds, bool ours) {
     g_things.push_back({e, g_now + seconds, ours});
     return e;
 }
+void release(Entity e) {  // of the game's: as it was
+    ENTITY::DETACH_ENTITY(e, TRUE, TRUE);
+    ENTITY::SET_ENTITY_VISIBLE(e, TRUE);
+    ENTITY::FREEZE_ENTITY_POSITION(e, FALSE);
+    ENTITY::SET_ENTITY_COLLISION(e, TRUE, TRUE, FALSE);
+    ENTITY::SET_ENTITY_INVINCIBLE(e, FALSE);
+}
 void tidy(bool all) {
     static double next;
     if (!all && g_now < next) return;
@@ -48,8 +57,7 @@ void tidy(bool all) {
         alignas(16) Entity back = t.what;
         if (is && t.ours && !used) erase(t.what);
         else if (is) {
-            ENTITY::FREEZE_ENTITY_POSITION(t.what, FALSE);  // a trick may have broken off in the middle
-            ENTITY::SET_ENTITY_COLLISION(t.what, TRUE, TRUE, FALSE);
+            release(t.what);  // a trick may have broken off in the middle
             ENTITY::SET_ENTITY_AS_NO_LONGER_NEEDED(reinterpret_cast<Any>(&back));
         }
         g_things.erase(g_things.begin() + i);
@@ -64,7 +72,7 @@ struct Flight {
     float time;
     double begun;
     bool carried;            // the script moves it all the way; else the game does, and only its speed is held to the arc
-    enum After { kLies, kBites, kFalls } after;  // what it does on the ground: nothing, an alligator, a man
+    enum After { kLies, kBites, kFalls, kBursts } after;  // what it does on the ground: nothing, an alligator, a man, a car the player threw
 };
 std::vector<Flight> g_air;
 
@@ -101,13 +109,17 @@ void fly() {
             if (over && f.after != Flight::kLies) {
                 ENTITY::FREEZE_ENTITY_POSITION(f.what, FALSE);
                 ENTITY::SET_ENTITY_COLLISION(f.what, TRUE, TRUE, FALSE);
-                if (f.after == Flight::kBites) TASK::TASK_COMBAT_PED(f.what, me.ped, 0, 16, 0, 0), say("the alligator is down, %.0f m from them, and hungry", flat(f.to, me.at));
-                else ENTITY::SET_ENTITY_HEALTH(f.what, 0, him.ped, FALSE, FALSE);
+                if (f.after == Flight::kBites) {
+                    if (const Ped foe = g_be ? prey(f.to) : me.ped; there(foe)) TASK::TASK_COMBAT_PED(f.what, foe, 0, 16, 0, 0);
+                    say("the alligator is down, %.0f m from them, and hungry", flat(f.to, me.at));
+                } else ENTITY::SET_ENTITY_HEALTH(f.what, 0, there(him.ped) ? him.ped : me.ped, FALSE, FALSE);
                 playAt("thud", f.to, 60);
             }
         } else if (!over) {
             const Vector3 is = where(f.what), at = along(f, t);
-            over = t > f.time * .92f || dist(is, at) > 3;  // the last of it is the game's own, and so is what it met on its way
+            const bool bursts = f.after == Flight::kBursts;
+            over = t > f.time * (bursts ? 1 : .92f) || dist(is, at) > 3;  // the last of it is the game's own, and so is what it met on its way
+            if (over && bursts) VEHICLE::EXPLODE_VEHICLE(f.what, TRUE, FALSE, there(him.ped) ? him.ped : me.ped), say("the car bursts, %.0f m away", flat(is, me.at));
             if (!over) push(f.what, vec((f.to.x - f.from.x) / f.time + (at.x - is.x) * 4, (f.to.y - f.from.y) / f.time + (at.y - is.y) * 4, (f.to.z - f.from.z) / f.time + 4.9f * (f.time - 2 * t) + (at.z - is.z) * 4));
         }
         if (over) g_air.erase(g_air.begin() + i);
@@ -339,15 +351,19 @@ void toss() {
 bool alligator() {
     Act act("alligator");
     halt();
-    const auto face = [] { turnTo(heading(him.at, me.at), 6); };
-    if (!perform({{.45f, &pose::Dig}, {.75f, &pose::Dig}}, 1, [&](float) { return face(), true; })) return false;
+    const float slow = g_be ? .55f : 1;
+    const auto face = [] { g_be ? turnTo(me.yaw, 12) : turnTo(heading(him.at, me.at), 6); };
+    if (!perform({{.45f, &pose::Dig}, {.75f, &pose::Dig}}, slow, [&](float) { return face(), true; })) return false;
     Ped beast;
     if (!spawnPed(kAlligator, up(him.at, 1.4f), him.yaw, &beast)) return say("there is no alligator in his sack"), false;
     keep(beast, 40, true);
+    int n = 0;  // eight at once are enough: the oldest go
+    for (auto t = g_things.rbegin(); g_be && t != g_things.rend(); ++t)
+        if (t->ours && there(t->what) && modelOf(t->what) == kAlligator && ++n > 8) t->until = std::min(t->until, g_now - 70);
     ENTITY::FREEZE_ENTITY_POSITION(beast, TRUE);
     ENTITY::SET_ENTITY_COLLISION(beast, FALSE, FALSE, FALSE);
     playAt("gator", him.at, 80);
-    const bool held = perform({{.6f, &pose::Lift}, {1.4f, &pose::Lift}, {1.68f, &pose::Heave}, {1.82f, &pose::Hurl, kFaster}}, 1, [&](float t) {
+    const bool held = perform({{.6f, &pose::Lift}, {1.4f, &pose::Lift}, {1.68f, &pose::Heave}, {1.82f, &pose::Hurl, kFaster}}, slow, [&](float t) {
         if (!there(beast)) return false;
         face(), place(beast, palms(.05f));
         ENTITY::SET_ENTITY_ROTATION(beast, vec(0, .22f * std::sin(t * 13), him.yaw + kPi / 2), 2, TRUE);
@@ -355,7 +371,7 @@ bool alligator() {
     });
     if (!held) return false;
     float time;
-    Vector3 to = target(where(beast), 20, 2, &time);
+    Vector3 to = g_be ? aimAt(where(beast), 26, &time, beast) : target(where(beast), 20, 2, &time);
     floorAt(to.x, to.y, to.z, &to, 2, 6);
     launch(beast, up(to, .3f), time, vec(0, 0, 7), true, Flight::kBites);
     say("an alligator flies, %.0f m", flat(him.at, to));
@@ -581,12 +597,26 @@ void tumble(Vector3 way, float speed) {
     perform({{.18f, &pose::Land}, {.7f, &pose::Land}, {1.5f, &pose::Stand}});
 }
 
+// How high its roof is over the middle of CAR
+float roofOf(Entity car) {
+    const Vector3 c = where(car), top = up(c, 3.2f);
+    VhRayHit hit{};
+    return g_ray(&top, &c, VH_RAY_ALL, him.ped, VH_RAY_GLASS_STOPS, &hit) == 1 && hit.entity == car ? std::clamp(hit.pos.z - c.z, .5f, 2.4f) : .95f;
+}
+void hangOn(Entity car, float roof) {  // he on it, whatever it does
+    ENTITY::FREEZE_ENTITY_POSITION(him.ped, FALSE);
+    ENTITY::ATTACH_ENTITY_TO_ENTITY(him.ped, car, 0, vec(0, -.15f, roof + him.root), vec(0, 0, 0), FALSE, FALSE, FALSE, FALSE, 2);
+}
+void comeOff() {
+    ENTITY::DETACH_ENTITY(him.ped, TRUE, TRUE);
+    ENTITY::FREEZE_ENTITY_POSITION(him.ped, TRUE);
+    ENTITY::SET_ENTITY_COLLISION(him.ped, FALSE, FALSE, FALSE);
+}
+
 // He is on the roof of their car and beats at the glass. Hard bends shake him off.
 void roofRide() {
     const Entity car = me.car;
-    const Vector3 c = where(car), top = up(c, 3.2f);
-    VhRayHit hit{};
-    const float roof = g_ray(&top, &c, VH_RAY_ALL, him.ped, VH_RAY_GLASS_STOPS, &hit) == 1 && hit.entity == car ? std::clamp(hit.pos.z - c.z, .5f, 2.4f) : .95f;
+    const float roof = roofOf(car);
     Act act("car roof");
     static bool hinted;
     const Vector3 from = him.at;
@@ -601,8 +631,7 @@ void roofRide() {
         turnTo(ENTITY::GET_ENTITY_HEADING(car), 12);
         g_pose = t < .5f ? &pose::Leap : &pose::Perch, g_quick = 20;
     }
-    ENTITY::FREEZE_ENTITY_POSITION(him.ped, FALSE);
-    ENTITY::ATTACH_ENTITY_TO_ENTITY(him.ped, car, 0, vec(0, -.15f, roof + him.root), vec(0, 0, 0), FALSE, FALSE, FALSE, FALSE, 2);
+    hangOn(car, roof);
     playAt("thud", me.at, 60);
     say("he is on the roof of their car, %.2f m over its middle", roof);
     if (!hinted) hinted = true, tell(tr("He is on your roof! Swerve hard to shake him off.", "A tetődön van! Kanyarogj élesen, úgy lerázhatod!"));
@@ -632,9 +661,7 @@ void roofRide() {
         }
         if (down && g_now > next - .75) down = false;
     }
-    ENTITY::DETACH_ENTITY(him.ped, TRUE, TRUE);
-    ENTITY::FREEZE_ENTITY_POSITION(him.ped, TRUE);
-    ENTITY::SET_ENTITY_COLLISION(him.ped, FALSE, FALSE, FALSE);
+    comeOff();
     if (!there(him.ped)) return;
     if (hits >= 7 && me.car == car) return sack("pulled out through the roof");
     const Vector3 way = off ? ahead(him.yaw - side * kPi / 2) : ahead(him.yaw + kPi / 2);
@@ -746,6 +773,8 @@ bool catchIt() {
     return swung(), true;
 }
 
+void alarm(Entity car) { VEHICLE::SET_VEHICLE_ALARM(car, TRUE), _UNNAMED::START_VEHICLE_ALARM(car); }
+
 // Every frame that he is about. TRUE when it was a trick of its own.
 bool stir() {
     static double cars, people, fire;
@@ -762,7 +791,7 @@ bool stir() {
         cars = g_now + .6;
         const int n = std::min(24, g_near(VH_WORLD_VEHICLES, &him.at, 13 * std::max(1.f, him.size * .6f), list, 24));
         for (int i = 0; i < n; i++)
-            if (list[i] != me.car && VEHICLE::IS_VEHICLE_SEAT_FREE(list[i], -1) && VEHICLE::IS_THIS_MODEL_A_CAR(modelOf(list[i])) && again(list[i], 60)) VEHICLE::SET_VEHICLE_ALARM(list[i], TRUE), _UNNAMED::START_VEHICLE_ALARM(list[i]);
+            if (list[i] != me.car && VEHICLE::IS_VEHICLE_SEAT_FREE(list[i], -1) && VEHICLE::IS_THIS_MODEL_A_CAR(modelOf(list[i])) && again(list[i], 60)) alarm(list[i]);
     }
     if (g_now > people && (g_set.on[kPeople] || g_set.on[kPolice])) {
         people = g_now + .8, g_cops = 0, g_cop = {};
