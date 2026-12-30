@@ -628,6 +628,24 @@ def tricks(folder):
     fire[:k] = fire[:k] * np.sqrt(w) + fire[-k:] * np.sqrt(1 - w)
     save(folder, "crackle", fire[:-k], .7)
 
+    # someone comes in two: bones that crack, cloth and skin that give, and what is wet about it; and a half that hits the ground
+    b = np.random.default_rng(240)
+
+    def wet(seconds, many):
+        parts = []
+        for _ in range(many):  # a bubble: a tone that climbs as it bursts
+            m = n_of(b.uniform(.03, .09))
+            hz = b.uniform(180, 760) * np.linspace(1, b.uniform(1.3, 2.4), m)
+            parts.append((b.uniform(0, seconds * .8) * b.uniform(.3, 1), b.uniform(.2, 1), np.sin(2 * np.pi * np.cumsum(hz) / SR) * np.exp(-np.linspace(0, 5, m)) * np.clip(np.linspace(0, 12, m), 0, 1)))
+        m = n_of(seconds)
+        slop = band(b.standard_normal(m), 260, 2100) * np.clip(slow(b, m, 22), 0, None) ** 1.5 * np.linspace(1, .1, m)
+        return mix_(seconds, (0, .8, slop), *parts)
+
+    snap = lambda lo, hi, sec: fade(band(b.standard_normal(n_of(sec)), lo, hi) * np.exp(-np.linspace(0, 7, n_of(sec))), .0004, .004)
+    cracks = [(at + abs(b.normal(0, .006)), loud, snap(900, 6500, .035)) for at, loud in ((0, 1), (.03, .7), (.05, .9), (.085, .6), (.12, .8), (.17, .4))]
+    save(folder, "split", in_place(mix_(1.5, *cracks, (0, 1, thud(74, .3)), (.02, .75, tear(b, .42, 95, 600, 6500)), (.05, 1, wet(1.0, 34)), (.12, .5, thud(48, .5))), b, .93, .9, .9, .4), .97)
+    save(folder, "splat", in_place(mix_(.8, (0, 1, thud(82, .22)), (0, .9, wet(.45, 18)), (0, .35, snap(300, 3000, .09))), b, .9, .8, .9, .3), .85)
+
 
 if __name__ == "__main__":
     if sys.argv[2:] != ["tricks"]:

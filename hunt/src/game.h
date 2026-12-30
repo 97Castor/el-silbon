@@ -113,6 +113,7 @@ struct Settings {
     int key = VK_DELETE, menu = VK_F4, from = 21, to = 4;
     float volume = 1, light = 1, height = 0, strength = 1, odds = .2f;  // odds: how many of his visits are the mini's or the giant's
     int costume = 0;  // 0 by the calendar, 1 none, 2 Christmas, 3 Halloween
+    int share = -1;  // the performance data: 1 they agreed, 0 not, -1 they have never been told
     bool on[kTricks];
     void read() {
         auto number = [](const wchar_t* name, float otherwise, float least, float most, const wchar_t* section = L"ElSilbon") {
@@ -123,7 +124,7 @@ struct Settings {
         };
         menu = static_cast<int>(number(L"menu", VK_F4, 0, 254));
         strength = number(L"strength", 100, 30, 300) / 100, odds = number(L"special", 20, 0, 100) / 100;
-        costume = static_cast<int>(number(L"costume", 0, 0, 3));
+        costume = static_cast<int>(number(L"costume", 0, 0, 3)), share = static_cast<int>(number(L"performance_data", -1, -1, 1));
         for (int i = 0; i < kTricks; i++) on[i] = number(kTrick[i].key, 1, 0, 1, L"Tricks") > 0;
         key = static_cast<int>(number(L"key", VK_DELETE, 0, 254));
         from = static_cast<int>(number(L"from", 21, 0, 23)), to = static_cast<int>(number(L"to", 4, 0, 23));
@@ -135,6 +136,7 @@ struct Settings {
         };
         put(L"from", static_cast<float>(from)), put(L"to", static_cast<float>(to)), put(L"volume", volume * 100), put(L"light", light * 100);
         put(L"strength", strength * 100), put(L"special", odds * 100), put(L"costume", static_cast<float>(costume));
+        if (share >= 0) put(L"performance_data", static_cast<float>(share));
         for (int i = 0; i < kTricks; i++) put(kTrick[i].key, on[i], L"Tricks");
     }
 };

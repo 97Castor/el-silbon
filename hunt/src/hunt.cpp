@@ -305,15 +305,21 @@ void script() {
     if (HMODULE dll = GetModuleHandleW(L"ElSilbon.dll")) {
         g_figure = reinterpret_cast<int (*)()>(GetProcAddress(dll, "ElSilbon_Figure"));
         g_went = reinterpret_cast<void (*)(int)>(GetProcAddress(dll, "ElSilbon_Went"));
+        g_report = reinterpret_cast<int (*)(const char*)>(GetProcAddress(dll, "ElSilbon_Report"));
     }
     if (!g_went) g_figure = nullptr;
     if (g_figure && g_figure() == 1) g_went(1);
     say("the world runs, his figure is %s", g_figure && g_figure() == 1 ? "in the game" : "not in the game: a stand-in will come");
-    makePictures();
+    makePictures(), makeBlood(), machine(), ended();
     startHushTimer();
     ownKey();
     phoneScreenOpen(), phoneFocusedApp();  // from the first call on ViceHook watches the phone
     eventSubscribe(g_module, "phone_select", phoneSelect, nullptr);
+    if (g_set.share < 0 && g_set.menu && canShare()) {  // once
+        const std::string key = g_set.menu >= VK_F1 && g_set.menu <= VK_F12 ? " (F" + std::to_string(g_set.menu - VK_F1 + 1) + ")" : "";
+        tell((tr("In his menu", "A menüjében") + key + tr(" you can agree to send performance data to the mod's maker. Until you do, nothing is sent.", " engedélyezheted, hogy a mod teljesítményadatokat küldjön a készítőjének. Amíg nem engeded, semmit sem küld.")).c_str());
+        g_set.share = 0, g_set.write();
+    }
     double ask = 0, sand = 0, nextBeach = 0, nextFive = 0;
     int stars = 0;
     for (;;) {
@@ -390,6 +396,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
         g_home += L"ElSilbon\\";
         scriptRegister(module, script);
         scriptRegisterAdditionalThread(module, keepPainting);
+        scriptRegisterAdditionalThread(module, makeTwins);
         keyboardHandlerRegister(key);
         unloadHandlerRegister(module, unload);
     } else if (reason == DLL_PROCESS_DETACH) {

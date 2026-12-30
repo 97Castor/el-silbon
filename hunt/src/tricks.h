@@ -24,19 +24,28 @@ struct Thing {
     bool ours;  // he brought it into the world; else it is the game's, and he only borrowed it
 };
 std::vector<Thing> g_things;
+std::vector<Ped> g_turned;  // whose bones he has turned: tear.h
 
+void straighten(Entity e) {
+    const auto is = std::find(g_turned.begin(), g_turned.end(), e);
+    if (is == g_turned.end()) return;
+    g_turned.erase(is);
+    pedBoneRotationClear(e, 0), pedBoneTransformClear(e, 0);
+}
 void erase(Entity e) {
     alignas(16) Entity gone = e;
+    straighten(e);
     if (there(e)) ENTITY::DELETE_ENTITY(reinterpret_cast<Any>(&gone));
 }
 Entity keep(Entity e, double seconds, bool ours) {
     for (Thing& t : g_things)
-        if (t.what == e) return t.until = std::max(t.until, g_now + seconds), e;
+        if (t.what == e) return t.ours |= ours, t.until = std::max(t.until, g_now + seconds), e;
     if (!ours) ENTITY::SET_ENTITY_AS_MISSION_ENTITY(e, TRUE, TRUE);
     g_things.push_back({e, g_now + seconds, ours});
     return e;
 }
 void release(Entity e) {  // of the game's: as it was
+    straighten(e);
     ENTITY::DETACH_ENTITY(e, TRUE, TRUE);
     ENTITY::SET_ENTITY_VISIBLE(e, TRUE);
     ENTITY::FREEZE_ENTITY_POSITION(e, FALSE);
@@ -72,9 +81,10 @@ struct Flight {
     float time;
     double begun;
     bool carried;            // the script moves it all the way; else the game does, and only its speed is held to the arc
-    enum After { kLies, kBites, kFalls, kBursts } after;  // what it does on the ground: nothing, an alligator, a man, a car the player threw
+    enum After { kLies, kBites, kFalls, kBursts, kParts } after;  // what it does on the ground: nothing, an alligator, a man, a car the player threw, half a man
 };
 std::vector<Flight> g_air;
+void bleed(Vector3 at, int n, float hard, Vector3 way = {});  // tear.h
 
 Vector3 along(const Flight& f, float t) {
     const float k = t / f.time;
@@ -106,7 +116,8 @@ void fly() {
             over = t >= f.time;
             place(f.what, along(f, k));
             ENTITY::SET_ENTITY_ROTATION(f.what, vec(over ? 0 : f.spin.x * k, over ? 0 : f.spin.y * k, f.spin.z * k), 2, TRUE);
-            if (over && f.after != Flight::kLies) {
+            if (over && f.after == Flight::kParts) playAt("splat", f.to, 45), bleed(f.to, 18, 2.2f);
+            else if (over && f.after != Flight::kLies) {
                 ENTITY::FREEZE_ENTITY_POSITION(f.what, FALSE);
                 ENTITY::SET_ENTITY_COLLISION(f.what, TRUE, TRUE, FALSE);
                 if (f.after == Flight::kBites) {
@@ -194,12 +205,12 @@ Entity junk(Vector3 at, float yaw) {
     return v;
 }
 
-// What he holds over his head goes with his hands, OVER metres above them.
-bool hoist(Entity e, float over) {
+// What he holds over his head goes with his hands, OVER metres above them. WAY: how fast he walks with it
+bool hoist(Entity e, float over, Vector3 way = {}) {
     if (!there(e)) return false;
     const Vector3 is = where(e), to = palms(over);
     const auto pull = [](float d) { return std::clamp(d * 10, -12.f, 12.f); };
-    return push(e, vec(pull(to.x - is.x), pull(to.y - is.y), pull(to.z - is.z))), true;
+    return push(e, vec(way.x + pull(to.x - is.x), way.y + pull(to.y - is.y), pull(to.z - is.z))), true;
 }
 
 struct Raised {

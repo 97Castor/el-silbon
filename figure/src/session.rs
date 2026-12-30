@@ -50,6 +50,11 @@ impl Session {
     }
 }
 
+/// `ElSilbon` beside the DLL.
+pub fn folder() -> Option<&'static Path> {
+    SESSION.get().map(|s| s.folder.as_path())
+}
+
 /// Adds a line to ElSilbon\log.txt.
 pub fn log(text: &str) {
     let Some(s) = SESSION.get() else { return };

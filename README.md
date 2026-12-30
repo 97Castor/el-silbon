@@ -72,8 +72,8 @@ The pictures are renders of the model, not screenshots.
 
 1. Install ViceHook 0.32 or newer, from your launcher's mod list or from
    [its releases](https://github.com/0x000NULL/vicehook/releases).
-2. Download the zip from this page's releases. Copy everything in it (`ElSilbon.asi`, `ElSilbon.dll` and the `ElSilbon`
-   folder) into the mods folder, next to `ViceHook.dll`.
+2. If El Silbón is in your launcher's mod list too, install him there. If not, download the zip from this page's releases and copy
+   everything in it (`ElSilbon.asi`, `ElSilbon.dll` and the `ElSilbon` folder) into the mods folder, next to `ViceHook.dll`.
 3. Start the game and wait for the night.
 
 The first start takes a few seconds longer. That is when his figure is put together from your own copy of the game: this
@@ -85,9 +85,24 @@ Press **Delete**, day or night, and he comes. Press it again, and he runs at you
 
 The keys and everything in the menu are in `ElSilbon\settings.ini` too.
 
+## Performance data
+
+The mod sends nothing until you agree to it in the menu: **F4**, *Performance data*. Then its maker gets, in a Discord channel,
+every five minutes:
+
+- the FPS with him and without him, and how many milliseconds of a frame the mod takes
+- which of his tricks ran, and where the last run crashed, if it did (the name of the module)
+- the processor, the graphics card, the memory and the resolution
+- the versions of the game, ViceHook and the mod, the kind of launcher, and how many other mods there are, but not which
+
+Not your name, and nothing of your files. Discord sees your IP address, as every site you visit does; the maker does not. You can
+switch it off in the same place at any time. `hunt/src/metrics.h` puts the message together and `figure/src/report.rs` sends
+it. The address is only in the finished zip (`ElSilbon\report.txt`): delete that file, or build the mod yourself, and it cannot send
+anything at all.
+
 ## If something is wrong
 
-Open an issue with these two files from the mods folder: `ElSilbon\log.txt` and `ViceHook.log`.
+Open an issue with these files from the mods folder: `ElSilbon\log.txt`, `ViceHook.log` and, after a crash, `ViceHook-crash.txt`.
 
 - *He is a stranger in ordinary clothes.* His own figure could not be put into the game, so somebody stands in for him.
   The log says why.
@@ -102,14 +117,14 @@ Made for build 1.0.2.1 of the game.
 - `figure/` makes `ElSilbon.dll`, which puts his figure into the game: `cargo build --release` (Rust, 64-bit MSVC).
 - `hunt/` makes `ElSilbon.asi`, the hunt itself: `cmake -B build -A x64`, then `cmake --build build --config Release`.
 - `python tools/pack.py <ElSilbon.asi> <ElSilbon.dll>` puts them into a zip with the files in `package/`.
-- A version tag does all of this on GitHub (`.github/workflows/release.yml`): the zips on the releases page are made there.
+- The zips on the releases page are made this way on the maker's PC.
 - `tools/sounds.py` makes all of his sounds (Python with NumPy and SciPy, and ffmpeg). `tools/figure.py` made `figure.bin` and the two pictures next to it from the
   Blender model, which is not in this repository, and `tools/costumes.py` put the hats on it.
 
 `hunt/src/poses.h` is worked out by a script on the bones of his figure, which are the game's, so it is not in here.
 
 `hunt/test/` is a small world with streets, houses, cars, police, a helicopter and a dog, where the finished plugin hunts a
-make-believe player without the game. `python hunt/test/nights.py <folder> 5` runs five nights of each of its 51 scenes and
+make-believe player without the game. `python hunt/test/nights.py <folder> 5` runs five nights of each of its 52 scenes and
 looks at every frame of them: every trick has its turn, he must never appear, jump or vanish in plain view, never just go, never hang in the
 air, what he throws must come down again, and the player must always get everything back.
 

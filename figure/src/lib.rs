@@ -43,11 +43,12 @@ mod figure;
 mod hook;
 mod lists;
 mod picture;
+mod report;
 mod session;
 mod skeleton;
 mod store;
 
-use std::ffi::{c_void, OsString};
+use std::ffi::{c_char, c_void, CStr, OsString};
 use std::os::windows::ffi::OsStringExt;
 use windows_sys::Win32::Foundation::HMODULE;
 use windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW;
@@ -74,4 +75,10 @@ extern "C" fn ElSilbon_Figure() -> i32 {
 #[no_mangle]
 extern "C" fn ElSilbon_Went(well: i32) {
     session::went(well != 0)
+}
+
+/// From ElSilbon.asi: with null, 1 when there is an address for performance data, else 0. Else what to send there, once the player agreed.
+#[no_mangle]
+extern "C" fn ElSilbon_Report(json: *const c_char) -> i32 {
+    report::report((!json.is_null()).then(|| unsafe { CStr::from_ptr(json) }.to_string_lossy().into_owned()))
 }

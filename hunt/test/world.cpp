@@ -92,7 +92,7 @@ bool g_refuses;  // the game does not make the giant and the mini: he is scaled 
 struct Body {
     Entity e; uint64_t model; Vector3 at; float heading; bool ped, visible, frozen, solid, safe, alive, clip;
     int gait = 0; float rate = 1, pace = 0; Vector3 way{};  // gait, rate: as the game walks them; way: of what was thrown, m/s
-    bool vehicle = false, made = false, kept = false, rolls = false, burns = false, glued = false, spun = false;  // made: by the plugin; kept: the plugin answers for it; rolls: it is flying, or sliding
+    bool vehicle = false, made = false, kept = false, rolls = false, burns = false, glued = false, spun = false, torn = false;  // made: by the plugin; kept: the plugin answers for it; rolls: it is flying, or sliding; torn: there is only half of them
     double pushed = -9, until = 0, aloft = 0;  // aloft: since when nothing has held it up
     float upright = 1, want = 0;
     int task = 0, health = 200, seat = 0;
@@ -111,12 +111,20 @@ Entity add(uint64_t model, Vector3 at, bool ped) {
     return e;
 }
 Entity g_me, g_car, g_him, g_dog;
+double g_satAt = -9;         // when they got into the car
 Entity g_own;                // their own character
 Entity g_becomes;            // whom the player becomes with the next picture
 bool g_atOnce;               // or at once
 bool plays() { return g_me.valid() && g_me == g_him; }  // the player is him
 bool g_inCar, g_shot, g_backs;  // g_backs: they try to reverse
 std::map<int, Vector3> g_bent;  // his bones as the plugin has turned them
+std::map<uint64_t, std::set<int>> g_turns, g_moves;  // and those of other people
+std::map<int, double> g_blocked;  // the keys that the game does not get, until
+int g_outfits;
+std::map<uint32_t, std::pair<int, int>> g_arms;  // what he has been given: the rounds in it, and all of them
+uint32_t g_inHand;           // 0 none
+double g_mouse, g_giving;    // the clicks are kept from the game until; the plugin waits for a weapon until
+bool g_noGuns;               // the game gives him none
 Body& me() { return g_bodies[g_me.a]; }
 Body* body(Entity e) { auto it = g_bodies.find(e.a); return it == g_bodies.end() || !(it->second.e == e) ? nullptr : &it->second; }
 
@@ -155,7 +163,7 @@ void sit(Body& b, Body& v, int seat) {
     getOut(b);
     if (v.seats.count(seat)) wrong("seat %d is taken", seat);
     v.seats[seat] = b.e, b.in = v.e, b.seat = seat, b.at = up(v.at, .3f);
-    if (b.e == g_me) g_car = v.e, g_inCar = true;
+    if (b.e == g_me) g_car = v.e, g_inCar = true, g_satAt = g_time;
 }
 
 std::vector<std::string> g_tricks;  // what he is at, from his own log
@@ -372,6 +380,7 @@ const std::unordered_map<std::string, Native>& natives() {
             const Body& b = need(1);
             if (whole(0) != 3 || whole(3) || !whole(4) || whole(5) || b.in.valid() || me().in.valid() || !b.alive) wrong("the player is changed wrongly");
             if (is("benever")) return give<int>(0);
+            if (g_inHand) wrong("they go with a gun in his hand");
             g_atOnce ? g_me = b.e : g_becomes = b.e;
             give<int>(1), g_count["changes"]++;
         }},
@@ -379,6 +388,12 @@ const std::unordered_map<std::string, Native>& natives() {
         {"EXPLODE_VEHICLE", [] { Body& b = need(0); need(4); if (!b.vehicle || !whole(2) || whole(3)) wrong("something else is blown up"); for (auto& [seat, who] : b.seats) if (Body* w = body(who)) w->alive = false, w->health = 0; g_count["bursts"]++; }},
         {"GET_PED_IN_VEHICLE_SEAT", [] { const Body& v = need(0); const auto it = v.seats.find(whole(2)); give(it == v.seats.end() ? Entity{} : it->second); }},
         {"IS_ENTITY_A_VEHICLE", [] { give<int>(need(0).vehicle); }}, {"CLEAR_PLAYER_WANTED_LEVEL", [] { if (!(ent(0) == g_me)) wrong("somebody else is forgiven"); g_stars = 0; }},
+        {"HAS_PED_GOT_WEAPON", [] { need(0); give<int>(g_arms.count(static_cast<uint32_t>(g_args.at(2))) != 0); }},
+        {"SET_CURRENT_PED_WEAPON", [] {
+            const uint32_t key = static_cast<uint32_t>(g_args.at(2));
+            if (!(need(0).e == g_him) || whole(3) != 1 || whole(4) || (key != 0xA2719263 && !g_arms.count(key))) wrong("he draws what he has not got: %x", key);
+            g_inHand = key == 0xA2719263 ? 0 : key;
+        }},
         {"IS_PED_IN_ANY_VEHICLE", [] { give<int>(need(0).in.valid()); }},
         {"GET_VEHICLE_PED_IS_USING", [] { give(need(0).in); }},
         {"GET_ENTITY_COORDS", [] { give(need(0).at); }},
@@ -421,17 +436,19 @@ const std::unordered_map<std::string, Native>& natives() {
             b.way = point(2);
             if (b.frozen || b.ped || !(std::fabs(b.way.x) + std::fabs(b.way.y) + std::fabs(b.way.z) < 90)) wrong("something is pushed wrongly: %.0f %.0f %.0f", b.way.x, b.way.y, b.way.z);
             b.pushed = g_time, b.rolls = true;
+            if (within("lift") && !b.seats.empty() && b.at.z - land(b.at.x, b.at.y) > 2.5f) g_count["frames with people overhead"]++;
         }},
         {"SET_ENTITY_ANGULAR_VELOCITY", [] { const Vector3 v = point(2); Body& b = need(0); if (!(std::hypot(v.x, v.y) < (b.e == g_car && g_inCar ? 4 : 9))) wrong("something is turned wrongly"); b.spun = true; g_count["throws"]++; }},
         {"DELETE_ENTITY", [] {
             const Entity e = *reinterpret_cast<Entity*>(g_args.at(0));
             Body* b = body(e);
-            if (!b || !b->made) return wrong("deleted something else");
+            if (!b || !(b->made || b->torn)) return wrong("deleted something else");
+            if (g_turns.count(e.a) || g_moves.count(e.a)) wrong("the bones of what is gone stay turned");
             if (e == g_me) return wrong("the player is deleted");
             getOut(*b);
             for (auto& [seat, who] : std::map<int, Entity>(b->seats)) if (Body* w = body(who)) getOut(*w);
             g_bodies.erase(e.a);
-            if (e == g_him) g_him = {}, g_scale.clear();
+            if (e == g_him) g_him = {}, g_scale.clear(), g_arms.clear(), g_inHand = 0;
         }},
         {"REQUEST_ANIM_DICT", [] {}},
         {"HAS_ANIM_DICT_LOADED", [] { give<int>(g_time > 2); }},
@@ -455,7 +472,7 @@ const std::unordered_map<std::string, Native>& natives() {
         {"SET_ENTITY_DYNAMIC", [] { need(0); }}, {"PLAY_PAIN", [] { need(0); g_count["screams"]++; }}, {"SET_CONTROL_SHAKE", [] {}}, {"SET_VEHICLE_ENGINE_ON", [] { need(0); }}, {"SET_VEHICLE_ON_GROUND_PROPERLY", [] { need(0); }},
         {"CREATE_CAMERA_WITH_PARAMS", [] { g_cams++; give<int>(7); }}, {"DESTROY_CAM", [] { g_cams--; if (whole(0) != 7) wrong("another camera is destroyed"); }}, {"RENDER_SCRIPT_CAMS", [] { g_cam = whole(0) != 0; }},
         {"SET_CAM_COORD", [] { const Vector3 p = point(1); if (whole(0) != 7 || p.z < land(p.x, p.y) + .2f) wrong("the camera is under the ground"); }}, {"POINT_CAM_AT_COORD", [] { if (whole(0) != 7) wrong("another camera is turned"); }},
-        {"ATTACH_ENTITY_TO_ENTITY", [] { Body& b = need(0); need(2); b.on = ent(2), b.off = point(5); }}, {"DETACH_ENTITY", [] { need(0).on = {}; }},
+        {"ATTACH_ENTITY_TO_ENTITY", [] { Body& b = need(0); need(2); if (b.vehicle) wrong("a car hangs on somebody: with people in it that takes the game down"); b.on = ent(2), b.off = point(5); }}, {"DETACH_ENTITY", [] { need(0).on = {}; }},
         {"GET_ENTITY_HEADING", [] { give(need(0).heading); }}, {"GET_ENTITY_HEALTH", [] { give(need(0).health); }}, {"GET_ENTITY_MAX_HEALTH", [] { need(0); give<int>(200); }}, {"GET_ENTITY_UPRIGHT_VALUE", [] { give(need(0).upright); }},
         {"GET_ENTITY_SPEED", [] { const Body& b = need(0); give(b.rolls ? std::hypot(b.way.x, b.way.y) : b.pace); }},
         {"SET_ENTITY_HEALTH", [] { Body& b = need(0); b.health = whole(2); if (b.health <= 0) b.alive = false; if ((b.e == g_me || b.e == g_own) && b.health < 100) wrong("a kick kills the player"); }},
@@ -529,7 +546,12 @@ VH_API int worldGetNear(int kind, const Vector3* p, float r, Entity* out, int ca
     for (size_t i = 0; i < found.size() && i < static_cast<size_t>(cap); i++) out[i] = found[i].second;
     return static_cast<int>(found.size());
 }
-void loads(uint64_t model) { static std::set<uint64_t> had; scriptWait(had.insert(model).second ? 700 : 30); }
+void loads(uint64_t model) {
+    static std::set<uint64_t> had;
+    const double wait = had.insert(model).second ? .7 : .03;
+    if (plays()) g_giving = g_time + wait + .1;  // the menu opens only after that
+    scriptWait(static_cast<DWORD>(wait * 1000));
+}
 Entity brought(uint64_t model, Vector3 at, bool ped) {
     const Entity e = add(model, at, ped);
     Body& b = g_bodies[e.a];
@@ -560,13 +582,55 @@ VH_API BOOL mapMarkerRemove(int id) { if (id != g_marker || !id) wrong("another 
 VH_API BOOL mapMarkerColour(int id, uint32_t c) { if (id != g_marker || c != VH_MARKER_COLOUR_RED) wrong("another mark is coloured"); return TRUE; }
 VH_API BOOL mapMarkerScale(int id, float s) { if (id != g_marker || !(s > 0 && s <= 10)) wrong("a mark is scaled wrongly"); return TRUE; }
 VH_API BOOL keyIsDown(int vk) { return vk == 'S' ? g_backs : vk == VK_LBUTTON ? g_time < g_clicks : vk == 'G' ? g_time < g_holds : FALSE; }
-VH_API BOOL holdGamePad(HMODULE m, const char* owner, uint32_t mask) { if (!m || !owner || mask != (0xE00F | VH_PADMASK_RT)) wrong("other buttons are held: %x", mask); return TRUE; }
+VH_API BOOL holdGamePad(HMODULE m, const char* owner, uint32_t mask) { if (!m || !owner || (g_time > g_giving && (mask & ~0x8000u) != (g_inHand && g_tricks.empty() ? 0x628Eu : 0x628F | VH_PADMASK_RT)) || ((mask & 0x8000) && g_tricks.empty() && !g_black && !g_wasBlack) || (me().in.valid() && g_time > g_satAt + 2.5 * kStep)) wrong("other buttons are held: %x", mask); return TRUE; }
 VH_API BOOL holdPauseSave(DWORD ms, const char* why) { if (why && strlen(why) > 58) wrong("the line about saving is too long"); return g_menuSaves = g_time + ms / 1000., TRUE; }
 VH_API void dropHeldSaves(uint32_t bits) { g_waiting &= ~bits, g_count["dropped saves"]++; }
 VH_API int autosaveRunning() { return g_time < g_saveUntil; }
 VH_API BOOL getPadState(VhPad*) { return FALSE; }
-VH_API void blockGameKey(int) {}
-VH_API void blockGameInput(uint32_t) {}
+VH_API void blockGameKey(int vk) { g_blocked[vk] = g_time + 1.5 * kStep; }
+VH_API void blockGameInput(uint32_t what) { if (what & VH_BLOCK_MOUSE) g_mouse = g_time + 1.5 * kStep; }
+VH_API BOOL giveWeapon(Ped p, uint32_t key) {
+    if (!plays() || !(p == g_him) || !g_tricks.empty()) wrong("a weapon for somebody else");
+    const double wait = rnd(.02f, .4f);
+    g_giving = g_time + wait + .1, scriptWait(static_cast<DWORD>(wait * 1000));
+    if (g_noGuns || !body(p) || rnd(0, 1) < .12f) return FALSE;
+    return g_arms[key] = {12, 24}, g_inHand = key, TRUE;
+}
+VH_API int pedAmmo(Ped p, VhAmmo* out, int cap) {  // only what is out
+    const auto a = g_arms.find(g_inHand);
+    if (!body(p) || a == g_arms.end() || cap < 1) return body(p) ? 0 : -1;
+    return out[0] = {a->first, 12, a->second.first, a->second.second}, 1;
+}
+VH_API BOOL pedAmmoSet(Ped p, uint32_t key, int rounds, int total) {
+    if (!(p == g_him) || key != g_inHand || rounds < 0 || rounds > 12 || rounds > total || total > 100000) return wrong("ammo that cannot be: %d of %d", rounds, total), FALSE;
+    return g_arms[key] = {rounds, total}, TRUE;
+}
+VH_API uint32_t outfitSave(Ped p) { if (!body(p) || !body(p)->ped) wrong("the clothes of nobody"); return g_outfits++, 77; }
+VH_API void outfitRelease(uint32_t id) { if (id != 77 || --g_outfits < 0) wrong("clothes are given back twice"); }
+VH_API BOOL spawnPedOutfit(uint64_t model, Vector3 at, float, uint32_t clothes, Ped* out) {
+    if (clothes != 77) wrong("clothes that nobody saved");
+    const float luck = rnd(0, 1);
+    scriptWait(static_cast<DWORD>(luck < .8f ? rnd(60, 900) : rnd(900, 4000)));
+    if (luck > .92f) return FALSE;
+    return *out = brought(model, at, true), luck < .75f;
+}
+VH_API int pedBonesSet(Ped p, VhBonePose* b, int n, int stride) {
+    Body* who = body(p);
+    if (!who || !who->ped || p == g_him || n < 1 || n > 1024 || stride != sizeof(VhBonePose)) return wrong("the bones of nobody"), 0;
+    for (int i = 0; i < n; i++) {
+        bool ok = b[i].tag && b[i].flags >= 1 && b[i].flags <= 3;
+        for (int k = 0; k < 3; k++) ok = ok && std::fabs(b[i].rot[k]) <= 180.1f && std::fabs(b[i].pos[k]) <= 1 && (!(b[i].flags & 2) || (b[i].scale[k] >= .1f && b[i].scale[k] <= 4));
+        if (!ok) wrong("bone %d of somebody: %.0f %.0f %.0f, %.2f %.2f %.2f, %.2f", b[i].tag, b[i].rot[0], b[i].rot[1], b[i].rot[2], b[i].pos[0], b[i].pos[1], b[i].pos[2], b[i].scale[0]);
+        if (b[i].flags & 1) g_turns[p.a].insert(b[i].tag);
+        if (b[i].flags & 2) g_moves[p.a].insert(b[i].tag), who->torn |= b[i].scale[0] < .11f;
+        b[i].result = 1;
+    }
+    std::set<std::pair<uint64_t, int>> all;
+    for (auto& of : {g_turns, g_moves}) for (auto& [id, tags] : of) for (int t : tags) all.insert({id, t});
+    if (all.size() + g_bent.size() > 512) wrong("%d bones are turned at once", static_cast<int>(all.size() + g_bent.size()));
+    g_count["most bones"] = std::max(g_count["most bones"], static_cast<int>(all.size() + g_bent.size()));
+    return n;
+}
 VH_API void drawTextFont(const char* t, float x, float y, float, uint32_t, int, int) { if (!*t || !(x >= 0 && x <= 1 && y >= 0 && y <= 1)) wrong("a line of text is off the screen: '%s' %.2f %.2f", t, x, y); g_count["lines of text"]++;
     if (const char* n = strstr(t, "SILB\xC3\x93N   ")) g_told = true, g_toldAway = static_cast<float>(atof(n + 9)) * (strstr(n, "km") ? 1000 : 1); }
 VH_API uint32_t hudSubtitle(const char* t, int) { note("says", "%s", t); return 1; }
@@ -585,7 +649,7 @@ VH_API BOOL pedBoneTransformSet(Ped p, int bone, float x, float y, float z, floa
     if (bone == 63798) return wrong("ViceHook refuses to move SKEL_ROOT"), FALSE;
     return g_scale[bone] = sx, TRUE;
 }
-VH_API void pedBoneTransformClear(Ped, int bone) { bone ? void(g_scale.erase(bone)) : g_scale.clear(); }
+VH_API void pedBoneTransformClear(Ped p, int bone) { g_moves.count(p.a) ? void(g_moves.erase(p.a)) : bone ? void(g_scale.erase(bone)) : g_scale.clear(); }
 VH_API BOOL pedBoneRotationSet(Ped p, int bone, float x, float y, float z) {
     const float most = std::max({std::fabs(x), std::fabs(y), std::fabs(z)});
     if (!(p == g_him) || !body(p) || !(most <= 180.1f) || (bone == 21030 && most > 80)) wrong("bone %d is turned wrongly: %.0f %.0f %.0f", bone, x, y, z);
@@ -593,7 +657,7 @@ VH_API BOOL pedBoneRotationSet(Ped p, int bone, float x, float y, float z) {
     g_bent[bone] = vec(x, y, z);
     return TRUE;
 }
-VH_API void pedBoneRotationClear(Ped, int bone) { bone ? void(g_bent.erase(bone)) : g_bent.clear(); }
+VH_API void pedBoneRotationClear(Ped p, int bone) { g_turns.count(p.a) ? void(g_turns.erase(p.a)) : bone ? void(g_bent.erase(bone)) : g_bent.clear(); }
 VH_API uint32_t holdGameSaves(DWORD ms) { g_saves = g_time + ms / 1000.; return is("benosave") ? 0xFFFFFFFF : g_waiting; }
 VH_API int64_t moneyGet(int) { return g_wallet; }
 VH_API BOOL moneyAdd(int, int64_t n) { if (g_wallet + n < 0) return FALSE; g_wallet += n; g_count["money"]++; return TRUE; }
@@ -602,8 +666,10 @@ VH_API int createTexture(const char* path) { wchar_t wide[1000]; if (MultiByteTo
 VH_API void drawImage(int id, float, float, float w, float, float o) {
     if (id == 50) g_face = w, g_count["face"]++;
     else if (id == 5) g_cloth = o;
+    else if (id > 5) g_count["blood on the lens"]++;
     else (id ? g_grain : g_edges) = o;
 }
+VH_API void drawLine(float x, float y, float u, float v, float width, uint32_t) { if (!(std::max({std::fabs(x), std::fabs(y), std::fabs(u), std::fabs(v)}) <= 1.3f) || !(width > 0 && width <= .05f)) wrong("a line is drawn wrongly"); g_count["blood"]++; }
 VH_API void drawRect(float x, float y, float w, float h, uint32_t c) { if (x <= 0 && y <= 0 && w >= 1 && h >= 1 && (c & 255)) g_dark = (c & 255) / 255.f, g_black = g_dark == 1; }
 VH_API int audioPlay(const wchar_t* path, float volume, BOOL loop) {
     HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
@@ -632,6 +698,23 @@ VH_API int audioPlaying(int id) { auto it = g_sounds.find(id); return it == g_so
 int g_starts, g_ends;
 extern "C" __declspec(dllexport) int ElSilbon_Figure() { return 1; }
 extern "C" __declspec(dllexport) void ElSilbon_Went(int well) { (well ? g_ends : g_starts)++; }
+bool g_agreed, g_noAddress;  // they said yes to the performance data; there is no address for it
+std::wstring g_folder;       // the plugin's
+extern "C" __declspec(dllexport) int ElSilbon_Report(const char* json) {
+    if (!json) return !g_noAddress;
+    if (g_noAddress || !g_agreed) wrong("data is sent without %s", g_agreed ? "an address" : "a yes");
+    note("sends", "%zu bytes", strlen(json)), g_count["reports"]++;
+    if (FILE* f = _wfopen((g_folder + L"reports.txt").c_str(), L"ab")) fprintf(f, "%s\n", json), fclose(f);  // nights.py looks at them
+    return 1;
+}
+VH_API int getPluginCount() { return 3; }
+VH_API int getPluginInfo(int i, char* name, int cap, uint32_t* error) {
+    const char* const all[] = {"ViceMenu.asi", "ElSilbon.asi", "Other \"mod\".asi"};
+    return *error = 0, i < 0 || i > 2 ? -1 : snprintf(name, static_cast<size_t>(cap), "%s", all[i]);
+}
+VH_API float getPluginTime(int i, float* most) { return *most = 2.5f, i == 1 ? .25f : 9; }
+VH_API int getGameBuildName(char* out, int cap) { return snprintf(out, static_cast<size_t>(cap), "Trial World 1.0"); }
+VH_API int getLayerName(char* out, int cap) { return snprintf(out, static_cast<size_t>(cap), "larp (larp.exe; game image larp-image-0123456789abcdef0123456789abcdef.dll)"); }
 
 namespace {
 
@@ -649,11 +732,14 @@ BOOL WINAPI fakeWrite(HANDLE f, const void* text, DWORD n, DWORD* done, OVERLAPP
         if (!line.rfind("he is here", 0) || !line.rfind("trick: ", 0)) g_calledAt = 0;
         if (!line.rfind("they wake up", 0)) g_wokeAt = g_time;
         g_did.insert(line.substr(0, 14));
-        if (!line.rfind("in the sack", 0)) g_sacked = true;
+        if (!line.rfind("in the sack", 0)) g_sacked = true, g_count["snatched"]++;
         if (!line.rfind("one flies out", 0) || line.find("out of the sack") != std::string::npos) g_sacked = false;
         if (!line.rfind("he is here", 0)) g_excused = false;
         for (const char* end : {"caught: ", "sent away", "the mini is dead", "the giant falls", "he has to wait", "dawn", "called", "he sunbathes", "the player becomes", "they are themselves"}) if (!line.rfind(end, 0)) g_excused = true;
         if (line == "trick over: sack" && (!me().visible || me().frozen || me().safe || g_cam || g_cams)) wrong("the player is not free after the sack");
+        if (!line.rfind("they agree to send", 0)) g_agreed = true;
+        if (!line.rfind("they do not want to send", 0)) g_agreed = false;
+        if (line == "trick: smack" && g_inHand) wrong("he slaps with a gun in his hand");
         if (!line.rfind("trick: ", 0)) {
             g_tricks.push_back(line.substr(7)), g_dying = false;
             if (g_tricks.back() == "sack" && within("mini")) wrong("the mini caught them");
@@ -698,11 +784,13 @@ bool rushHeard(float* side) {
 double g_nextKey;
 void send(int vk, bool shift = false) {
     g_shift = shift;
+    if (vk == VK_F4 || vk == VK_RETURN) note("presses", vk == VK_F4 ? "F4" : "Enter");
     if (g_key) g_key(vk, 1, 0, FALSE, FALSE, FALSE, FALSE), g_key(vk, 1, 0, FALSE, FALSE, TRUE, TRUE);
 }
 void choose(int n) {  // line N of the menu
     static int line;
-    g_keys.push_back(VK_F4), g_keys.insert(g_keys.end(), (n - line + 5) % 5, VK_DOWN), g_keys.push_back(VK_RETURN), line = n;
+    const int lines = g_noAddress ? 5 : 6;
+    g_keys.push_back(VK_F4), g_keys.insert(g_keys.end(), (n - line + lines) % lines, VK_DOWN), g_keys.push_back(VK_RETURN), line = n;
 }
 void call(int n) {  // line N of "call him now"
     static int line;
@@ -727,21 +815,44 @@ void goHome() {
 
 bool did(const std::string& what) { return std::any_of(g_did.begin(), g_did.end(), [&](const std::string& d) { return !d.rfind(what, 0); }); }
 
+double g_stays;  // they stay in the car until then
+bool g_hush;     // and press nothing of their own while he is at no trick
+
 // They are him: they look at people and cars, go there, and press whatever there is
 void playHim() {
     static Entity goal;
     static double again, next;
     static float fall, pitch;
     static bool pad;
+    static double drives, walks;
+    static const double begun = g_time;
     const float dt = static_cast<float>(kStep);
     Body& p = me();
+    if (Body* c = body(p.in)) {  // he drives like anyone, and whatever else he presses there does nothing
+        const Vector3 a = ahead(c->heading), at = vec(c->at.x + a.x * 9 * dt, c->at.y + a.y * 9 * dt, 0);
+        if (!shoot(c->at, vec(c->at.x + a.x * 4, c->at.y + a.y * 4, c->at.z + .3f), c->e, nullptr, true) && water(at.x, at.y) < land(at.x, at.y)) c->at = vec(at.x, at.y, land(at.x, at.y) + .7f);
+        else c->heading += dt;
+        g_yaw = c->heading, p.pace = 9;
+        for (const int vk : std::initializer_list<int>{'E', 'G', 'T', 'Q', 'R', 'X', 'F', VK_SPACE}) if (g_time > drives - 5 && g_blocked[vk] > g_time) wrong("the key %d is not the game's in a car", vk);
+        if (g_time > next && g_keys.empty()) next = g_time + .7, send("EGTQRX"[static_cast<int>(rnd(0, 5.99f))]);
+        if (!g_tricks.empty()) wrong("he is at his tricks in a car");
+        if (g_time > drives && g_time > g_stays) getOut(p), p.at = vec(c->at.x + 2.4f, c->at.y, land(c->at.x + 2.4f, c->at.y) + 1), walks = g_time + 25, g_count["rides"]++;
+        return;
+    }
+    if (is("be besave") && (did("the car flies") || (is("besave") && did("in the sack"))) && g_time > walks && g_tricks.empty() && !p.frozen && g_blocked['F'] < g_time)
+        for (auto& [id, b] : g_bodies)
+            if (b.vehicle && b.seats.empty() && !b.rolls && !b.frozen && b.upright > .7f && flat(b.at, p.at) < 7) {  // F, as ever
+                drives = g_time + 6, note("does", "gets into a car");
+                return sit(p, b, -1);
+            }
     const Body* to = body(goal);
     if (g_time > again || !to || !to->alive || !to->visible) {
         again = g_time + rnd(1.5f, 4), goal = {};
         float best = 70;
+        const bool hunts = is("bedrive") && did("in the sack") && !g_count["frames with people overhead"];  // a car with people in it
         const bool car = did("in the sack") && (!did("the car flies") || rnd(0, 1) < .45f);
         for (auto& [id, b] : g_bodies) {
-            if (!(car ? b.vehicle : b.ped) || !b.alive || !b.visible || b.e == g_me || b.on.valid() || b.model == 0xD824844D21A18524ull || b.e == g_dog) continue;
+            if (hunts ? !b.vehicle || b.seats.empty() || b.pace > 1 || b.rolls : !(car ? b.vehicle : b.ped) || !b.alive || !b.visible || b.e == g_me || b.on.valid() || b.model == 0xD824844D21A18524ull || b.e == g_dog) continue;
             if (const float d = flat(b.at, p.at) + rnd(0, 25); d < best) best = d, goal = b.e;
         }
         to = body(goal), pitch = rnd(0, 1) < .3f ? rnd(0, .6f) : 0;
@@ -749,10 +860,10 @@ void playHim() {
     const float look = to ? heading(eye(), to->at) : g_yaw + .5f;
     g_yaw += std::clamp(turn(look - g_yaw), -4 * dt, 4 * dt);
     g_pitch = pitch > 0 || !to ? pitch : std::atan2(to->at.z - eye().z, std::max(1.f, flat(to->at, eye())));
-    if (g_time > next) {
+    if (g_time > next && g_keys.empty() && !(g_hush && g_tricks.empty())) {  // not while they are in the menu
         next = g_time + rnd(.5f, 1.8f);
         const float gap = to ? flat(to->at, p.at) : 99, dice = rnd(0, 1);
-        constexpr int kAll[] = {'E', 'G', 'F', 'Q', VK_SPACE, VK_LBUTTON, 'R', 'X'}, kPad[] = {0xC4, 0xCE, 0xC6, 0xCD, 0xC5, 0xCA, 0xCB, 0xCC};
+        constexpr int kAll[] = {'E', 'G', 'T', 'Q', VK_SPACE, VK_LBUTTON, 'R', 'X', 'C'}, kPad[] = {0xC4, 0xCE, 0xC7, 0xCD, 0xC5, 0xCA, 0xCB, 0xCC, 0xD2};
         int which = static_cast<int>(rnd(0, 7.99f));
         if (within("lift")) which = dice < .6f ? 2 : 5;
         else if (within("ride")) which = dice < .4f ? 0 : dice < .6f ? 5 : dice < .7f ? 2 : 4;
@@ -761,12 +872,21 @@ void playHim() {
         else if (to && to->ped && gap < 9 && dice < .8f) which = 0;
         else if (to && to->vehicle && gap < 8 && (dice < .5f || !did("the car flies"))) which = 2;
         else if (gap > 12 && dice < .5f) which = 4;
-        else if (!did("an alligator f") && dice > .85f) which = 3;
-        if (to && gap < (to->ped ? 3 : 4.2f) && did("in the sack") && !did("a slap")) which = 5;
+        else if (!did("an alligator f") && dice > .75f) which = 3;
+        const bool ready = did("one flies out") && did("a slap") && did("an alligator f"), late = g_time > begun + 90 && !did("a weapon in hi") && !did("the game gives");
+        if (g_tricks.empty() && (late || (ready && rnd(0, 1) < (g_inHand ? .15f : .25f)))) which = 8;  // a gun, another one, or away with it
+        if (to && gap < (to->ped ? 3 : 4.2f) && (did("in the sack") || g_clock > 14) && !did("a slap")) which = 5;
+        if (is("bedrive") && to && gap < 8 && !to->seats.empty() && !g_count["frames with people overhead"] && !within("ride")) which = 2;
         if (kAll[which] == 'G') g_holds = g_time + (dice < .5f ? 2.5 : 0);
         pad = rnd(0, 1) < .3f;
         if (!pad && kAll[which] == VK_LBUTTON) g_clicks = g_time + .1;
         else send(pad ? kPad[which] : kAll[which]);
+    }
+    if (const auto a = g_arms.find(g_inHand); a != g_arms.end() && g_mouse < g_time && g_tricks.empty() && std::fmod(g_time, .2) < kStep) {  // the game shoots, and loads
+        auto& [rounds, all] = a->second;
+        if (all < 1) wrong("he has run out");
+        else rounds--, all--, g_count["shots as him"]++;
+        if (rounds < 1) rounds = std::min(12, all);
     }
     if (p.frozen || p.on.valid()) return void(fall = 0);
     if (!p.solid) wrong("the player falls through the ground");
@@ -890,7 +1010,8 @@ void drive(Body& d) {
     const float dt = static_cast<float>(kStep);
     if (d.task == kWanders) {
         const Vector3 r = road(v->at.x + 11 * dt);
-        v->heading = roadYaw(r.x), v->at = vec(r.x, r.y, land(r.x, r.y) + .7f), v->pace = 13;
+        const float y = v->at.y + std::clamp(r.y - v->at.y, -11 * dt, 11 * dt);  // on to the road first
+        v->heading = roadYaw(r.x), v->at = vec(r.x, y, land(r.x, y) + .7f), v->pace = 13;
     } else if (d.task == kDrives) {
         const float gap = flat(v->at, d.goal);
         v->pace += std::clamp((gap < 3 ? 0 : std::min(d.want, gap * 1.2f)) - v->pace, -9 * dt, 5 * dt);
@@ -967,11 +1088,18 @@ void lookPlayed() {
     if (g_told) wrong("the screen says how far they are from themselves");
     if (g_time < since + .6 || g_state || g_black) return void(g_black = false);
     g_black = false;
-    if (!own || own->visible || !own->frozen || own->solid || !own->safe || flat(own->at, h.at) > 60) wrong("their own character is not out of the way");
+    if (!own || own->visible || !own->frozen || own->solid || !own->safe || flat(own->at, h.at) > 60) wrong("their own character is not out of the way: %.0f m from him at %.0f %.0f", own ? flat(own->at, h.at) : -1, h.at.x, h.at.y);
     if (!is("benosave") && (g_saves < g_time || g_menuSaves < g_time)) wrong("the game could save while they are him");
-    if (!h.safe || !h.visible || (h.solid == h.frozen && !h.on.valid())) wrong("he can be hurt, or is not there");
+    if (!h.safe || !h.visible || (h.solid == h.frozen && !h.on.valid() && !h.in.valid())) wrong("he can be hurt, or is not there");
+    if (h.in.valid() && g_scale.count(56200) && std::fabs(g_scale[56200] - .74f) > .01f) wrong("he does not fit into the car");
+    static double hands, click;  // since when that has not been as it should
+    hands = g_inHand && !g_tricks.empty() && !within("whistle") ? hands ? hands : g_time : 0;
+    if (hands && g_time > hands + .1) wrong("he is at his tricks with a gun in his hand"), hands = 0;
+    const bool free = g_mouse < g_time && g_blocked['R'] < g_time;  // the clicks and R are the game's
+    click = !h.in.valid() && (free || g_time > g_giving) && free != (g_inHand && g_tricks.empty()) ? click ? click : g_time : 0;
+    if (click && g_time > click + .1) wrong(free ? "a click is the game's, and he has no gun" : "he has a gun, and cannot shoot"), click = 0;
     static double air;
-    air = within("leap") || h.on.valid() || !h.frozen || shoot(h.at, vec(h.at.x, h.at.y, h.at.z - 1.9f), g_me, nullptr, true) ? 0 : air ? air : g_time;
+    air = within("leap") || h.on.valid() || h.in.valid() || !h.frozen || shoot(h.at, vec(h.at.x, h.at.y, h.at.z - 1.9f), g_me, nullptr, true) ? 0 : air ? air : g_time;
     if (air && g_time > air + .6) wrong("he stands in the air, %.1f m up", h.at.z - 1 - floorUnder(h.at)), air = 0;
     g_count["frames played"]++;
 }
@@ -1044,7 +1172,7 @@ void tick() {
     play(), move(), rideAlong(), walkHim(), rideAlong();
     if (flat(me().at, g_loaded) > 100) g_loaded = me().at;  // the land loads along the way
     g_wasBlack = g_black, g_black = false, g_dark = g_edges = g_grain = g_face = g_cloth = 0;
-    if (!g_keys.empty() && g_time > g_nextKey) send(g_keys[0]), g_keys.erase(g_keys.begin()), g_nextKey = g_time + .08;
+    if (!g_keys.empty() && g_time > g_nextKey && g_time > g_giving) send(g_keys[0]), g_keys.erase(g_keys.begin()), g_nextKey = g_time + .08;
     for (g_running = 0; g_running < g_scripts.size(); g_running++)
         if (g_time >= g_scripts[g_running].wake) SwitchToFiber(g_scripts[g_running].fiber);
     rideAlong(), look();
@@ -1077,7 +1205,7 @@ extern "C" __declspec(dllexport) int world_run(int count, wchar_t** words) {
     const int seed = _wtoi(words[3]);
     for (const wchar_t* c = words[2]; *c; c++) g_scene += static_cast<char>(*c);
     g_random.seed(static_cast<unsigned>(seed) * 7919);
-    g_refuses = seed % 4 == 3;
+    g_refuses = seed % 4 == 3, g_noGuns = seed % 5 == 4, g_noAddress = seed % 3 == 0 && !is("share");
     g_time = seed * 13.7;  // another start for the plugin's own dice
     const double start = g_time;
     if (count > 4) g_csv = _wfopen(words[4], L"w");
@@ -1125,6 +1253,10 @@ extern "C" __declspec(dllexport) int world_run(int count, wchar_t** words) {
         const Entity c = addCar(i % 4 == 3 ? 5 : 2, vec(at.x, at.y, land(at.x, at.y)), roadYaw(at.x)), d = add(10, at, true);
         sit(*body(d), *body(c), -1), body(d)->task = kWanders;
     }
+    for (int i = 0; i < 4 && is("bedrive"); i++) {  // and some who wait at the roadside
+        const Entity c = addCar(2, vec(18 + i * 9.f, 34, land(18 + i * 9.f, 34)), 0);
+        for (int seat = -1; seat < i % 3; seat++) sit(*body(add(10, vec(0, 0, 0), true)), *body(c), seat);
+    }
     if (is("police five")) {
         for (int i = 0; i < 5; i++) { const Vector3 a = ahead(i * 1.3f); add(kCops[i], vec(30 + a.x * 13, 20 + a.y * 13, land(30 + a.x * 13, 20 + a.y * 13) + 1), true); }
         park(6, 22, 4, 0), park(6, 46, 30, 1), park(6, 16, 34, 2);
@@ -1135,16 +1267,16 @@ extern "C" __declspec(dllexport) int world_run(int count, wchar_t** words) {
     if (is("rain")) g_rain = .6f;
     if (g_scene == "lost") g_loadTime = 1e9f, g_loadedAt = g_time - 2e9;  // where they are is loaded; nowhere else ever will be
 
+    g_folder = words[1], g_folder = g_folder.substr(0, g_folder.find_last_of(L"\\/") + 1);
     HMODULE plugin = LoadLibraryW(words[1]);
     if (!plugin) return printf("%ls did not load (%lu)\n", words[1], GetLastError()), 2;
     redirect(plugin);
     g_runner = ConvertThreadToFiber(nullptr);
     for (size_t i = 0; i < g_scripts.size(); i++) g_scripts[i].fiber = CreateFiber(1 << 20, fiberMain, reinterpret_cast<void*>(i));
 
-    std::wstring live(words[1]);
-    live = live.substr(0, live.find_last_of(L"\\/") + 1) + L"now.txt";
+    const std::wstring live = g_folder + L"now.txt";
     ULONGLONG told = 0;
-    const double nights = plan ? plan->calls.size() * plan->every + 20 : is("key five") ? 200 : is("beach") ? 160 : as ? 160 : 8.2 * kHour;
+    const double nights = plan ? plan->calls.size() * plan->every + 20 : is("key five") ? 200 : is("beach") ? 160 : is("be bedrive") ? 200 : as ? 160 : 8.2 * kHour;
     double nextKey = start + 12;
     size_t calls = 0;
     for (int keys = 0; g_time < start + nights || ((within("sack") || (g_wokeAt && g_time < g_wokeAt + 14)) && g_time < start + nights + 80);) {
@@ -1164,6 +1296,7 @@ extern "C" __declspec(dllexport) int world_run(int count, wchar_t** words) {
         if (is("benosave benever") && at(14)) choose(0);
         if (as && !is("beswap bereload") && at(nights - 48)) choose(0);
         if (is("be") && at(30)) send(VK_DELETE);
+        if (is("be") && seed % 2 && at(nights - 75)) g_stays = start + nights - 30;  // they become themselves again in a car, should they be in one
         if (is("be") && at(20)) g_stars = 4;
         if (is("benight") && (at(200) || at(280) || at(520) || (t > 560 && plays() && std::fmod(t, 10.) < kStep))) choose(0);
         if (is("besave") && (at(35) || at(70))) g_waiting |= t < 50 ? 4 : 1;
@@ -1172,15 +1305,32 @@ extern "C" __declspec(dllexport) int world_run(int count, wchar_t** words) {
         if (is("bedie") && at(50) && plays()) me().alive = false, g_state = VH_STATE_DEAD;
         if (is("bedie") && at(54) && plays()) {
             const Entity e = add(kFigures[0].model, g_home, true);
-            g_bodies[e.a].made = true, g_him = g_me = e, g_scale.clear(), g_bent.clear(), g_state = 0;
+            g_bodies[e.a].made = true, g_him = g_me = e, g_scale.clear(), g_bent.clear(), g_state = 0, g_arms.clear(), g_inHand = 0, g_giving = g_time + .1;
         }
         if (is("bedrive"))
-            for (auto& [id, b] : g_bodies) if (b.vehicle && !b.kept && !b.rolls && !b.seats.empty() && b.at.x > me().at.x + 160) b.at.x -= 320;
+            for (auto& [id, b] : g_bodies) if (b.vehicle && !b.kept && !b.rolls && !b.seats.empty() && b.at.x > me().at.x + 160) b.at.x -= 320, b.at.z = land(b.at.x, b.at.y) + .7f;
+        static double steps;
+        if (is("be bedrive") && t > 80 && did("in the sack") && !did("a slap") && g_time > steps && plays() && g_tricks.empty()) {  // somebody in his way
+            const Vector3 a = ahead(g_yaw);
+            steps = g_time + 5;
+            add(10, vec(me().at.x + a.x * 1.5f, me().at.y + a.y * 1.5f, me().at.z), true), g_clicks = g_time + .1;
+        }
+        static double stops, still;
+        g_hush = is("bedrive") && t > 50 && !g_count["frames with people overhead"] && g_time > stops && plays() && !me().in.valid();
+        still = g_hush && g_tricks.empty() ? still ? still : g_time : 0;
+        if (still && g_time > still + .3) {  // a car with people in it stops before him
+            const Vector3 a = ahead(g_yaw), spot = vec(me().at.x + a.x * 6, me().at.y + a.y * 6, 0);
+            const Entity c = addCar(2, vec(spot.x, spot.y, land(spot.x, spot.y)), 0);
+            for (int seat = -1; seat < 1; seat++) sit(*body(add(10, spot, true)), *body(c), seat);
+            send('T'), stops = g_time + 12;
+        }
         if (is("five")) g_stars = t > 15 && t < 110 ? 5 : 0;
         if (g_scene == "dog") {
             if (t > 70 && t < 260 && !g_dog.valid()) g_dog = add(0x696AD784718503C1ull, vec(33, 24, land(33, 24) + 1), true);
             if (t > 260 && g_dog.valid()) g_bodies.erase(g_dog.a), g_dog = {};
         }
+        if (is("share") && (at(8) || at(300) || at(380))) choose(5), g_keys.insert(g_keys.end(), {VK_RETURN, VK_BACK, VK_BACK});  // yes, no, yes
+        if (is("share") && ++keys % 50 == 0) g_time += .05 - kStep;  // a slow picture now and then
         if (g_scene == "mission") g_mission = std::fmod(t, 160) > 110;
         if (g_scene == "stuck") g_state = VH_STATE_CUTSCENE;  // a bit that is never off
         if (g_scene == "menu") g_state = std::fmod(t, 45) > 38 ? 4096u : std::fmod(t, 60) < .2 ? 0x80000000u : 0;
@@ -1197,6 +1347,11 @@ extern "C" __declspec(dllexport) int world_run(int count, wchar_t** words) {
         std::vector<const char*> must = {"the player is ", "in the sack: 1", "he leaps", "he comes down", "an alligator f"};
         if (is("be bedrive")) must.insert(must.end(), {"the car flies ", "the car bursts", "one flies out ", "a slap: "});
         if (is("bedrive")) must.push_back("he is on the r");
+        if (is("be bedrive")) must.push_back(g_noGuns ? "the game gives" : "a weapon in hi");
+        if (is("be bedrive") && !g_noGuns && !g_count["shots as him"]) wrong("he never shoots");
+        if (is("bedrive") && !g_count["frames with people overhead"]) wrong("no car goes up with people in it");
+        if (g_count["snatched"] > 3) must.push_back("torn in two");
+        if (g_count["rides"]) must.push_back("he sits in a c");
         if (is("besave") && g_count["saves"] != 1) wrong("%d saves were made", g_count["saves"]);
         if (is("bedie")) must.push_back("the game has g");
         if (is("benever")) must = {"they do not be"};
@@ -1217,11 +1372,13 @@ extern "C" __declspec(dllexport) int world_run(int count, wchar_t** words) {
     if (g_unload) g_unload();
     if (body(g_him) || me().frozen || me().safe || !me().visible || !g_bent.empty() || g_cam || g_cams || g_marker) wrong("something is left behind when the plugins reload");
     if (g_count["held cars"]) wrong("the grip of a car stays changed");
+    if (!g_turns.empty() || !g_moves.empty() || g_outfits) wrong("somebody's bones stay turned, or clothes are left");
     for (auto& [id, b] : g_bodies) {
         if (b.kept) wrong("%s %d is left behind", b.made ? "his thing" : "the game's", static_cast<int>(b.model));
         if (!b.made && (b.frozen || !b.solid || !b.visible || b.safe)) wrong("the game's %d is left frozen", static_cast<int>(b.model));
         if (!b.on.valid() && !b.in.valid() && !b.ped && b.at.z - half(b) - floorUnder(b.at, 1.2f) > .2f && !sortOf(b.model).boat && !sortOf(b.model).heli && !b.rolls) wrong("%d hangs in the air", static_cast<int>(b.model));
     }
+    if (is("share") && g_count["reports"] < 3) wrong("%d reports", g_count["reports"]);
     if (g_starts && g_ends < g_starts) wrong("ElSilbon.dll was not told that it went well");
     if (g_csv) fclose(g_csv);
     printf("%s %d: %d wrong;", g_scene.c_str(), seed, g_wrong);

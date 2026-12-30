@@ -3,6 +3,7 @@
 #include <atomic>
 #include <deque>
 #include <initializer_list>
+#include <map>
 
 #include "game.h"
 #include "poses.h"
@@ -242,10 +243,14 @@ void turnTo(float to, float speed) {
 
 // X, Y, Z degrees about a bone's axes as the model file has them, which is what poses.h is in. The game's are others: its y is
 // the file's -z, and its z the file's y. An elbow and a knee bend about that one.
-void turnBone(int bone, float x, float y, float z) {
+void gameTurn(float x, float y, float z, float* out) {
     constexpr float k = kPi / 180;
     const float a = x * k, b = y * k, c = z * k;
-    pedBoneRotationSet(him.ped, bone, (a + std::atan2(std::sin(b) * std::sin(c), std::cos(c))) / k, std::asin(std::clamp(-std::cos(b) * std::sin(c), -1.f, 1.f)) / k, std::atan2(std::sin(b), std::cos(b) * std::cos(c)) / k);
+    out[0] = (a + std::atan2(std::sin(b) * std::sin(c), std::cos(c))) / k, out[1] = std::asin(std::clamp(-std::cos(b) * std::sin(c), -1.f, 1.f)) / k, out[2] = std::atan2(std::sin(b), std::cos(b) * std::cos(c)) / k;
+}
+void turnBone(int bone, float x, float y, float z) {
+    float v[3];
+    gameTurn(x, y, z, v), pedBoneRotationSet(him.ped, bone, v[0], v[1], v[2]);
 }
 
 // How a thigh, a calf and a foot turn while he sinks by SINK, for the foot to be FOOT (forward, up) from where it stands. For one of
@@ -438,7 +443,11 @@ void fly();       // tricks.h: what is in the air
 void tidy(bool);  // tricks.h: what has to go
 void menu();      // menu.h
 void live();      // play.h: the player is him
+void guard();     // play.h: and what the game must not do then
 void panel();     // play.h: and what they can do then
+void blood();     // tear.h
+void measure();   // metrics.h
+void share();     // metrics.h
 
 // He on the map, wherever he is and however far, and how far that is
 void mark() {
@@ -456,8 +465,10 @@ void mark() {
 // A model that loads holds the script up, and then nobody paints: this second one goes on meanwhile.
 void keepPainting() {
     for (;; WAIT(0)) {
+        measure();
         if (!g_painted || seconds() < g_painted + .004) continue;
-        mark(), runPicture(), panel();
+        mark(), runPicture(), blood(), panel();
+        if (g_be) guard();
     }
 }
 
@@ -470,10 +481,12 @@ void frame() {
     mark();
     runSounds();
     runPicture();
+    blood();
     panel();
     menu();
     fly();
     tidy(false);
+    share();
     if (g_be) live();
     if (him.shown) bend();
     if (him.own && !him.told && g_now > him.made + 5) him.told = true, came(him.model);
@@ -520,9 +533,10 @@ bool step() {
 }
 
 // While one lives a trick runs: the log says so, and the trial world knows that he may do more than walk.
+std::map<std::string, int> g_acts;  // how often each
 struct Act {
     const char *name, *outer;
-    explicit Act(const char* n) : name(n), outer(g_act) { say("trick: %s", n), g_act = n, g_pose = nullptr, g_quick = kQuick; }
+    explicit Act(const char* n) : name(n), outer(g_act) { say("trick: %s", n), g_acts[n]++, g_act = n, g_pose = nullptr, g_quick = kQuick; }
     ~Act() {
         say("trick over: %s", name);
         g_act = outer, g_pose = nullptr, g_quick = kQuick, him.shiver = him.lean = 0;
