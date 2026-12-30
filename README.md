@@ -70,10 +70,11 @@ The pictures are renders of the model, not screenshots.
 
 ## Install
 
-1. Install ViceHook 0.32 or newer, from your launcher's mod list or from
-   [its releases](https://github.com/0x000NULL/vicehook/releases).
-2. If El Silbón is in your launcher's mod list too, install him there. If not, download the zip from this page's releases and copy
-   everything in it (`ElSilbon.asi`, `ElSilbon.dll` and the `ElSilbon` folder) into the mods folder, next to `ViceHook.dll`.
+1. Install ViceHook 0.32 or newer from [its releases](https://github.com/0x000NULL/vicehook/releases): the file
+   `ViceHook-...-windows-x64.zip`. (Clancy's catalogue cannot install ViceHook at the moment, it takes another file of that release.)
+2. If El Silbón is in your launcher's mod list, install him there, after deleting a copy you made by hand. If he is not, download
+   the zip from this page's releases and copy everything in it (`ElSilbon.asi`, `ElSilbon.dll` and the `ElSilbon` folder) into
+   the mods folder, next to `ViceHook.dll`.
 3. Start the game and wait for the night.
 
 The first start takes a few seconds longer. That is when his figure is put together from your own copy of the game: this
